@@ -7,7 +7,7 @@ import android.app.AlertDialog
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.LauncherApps
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -28,6 +28,7 @@ import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -37,7 +38,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.NumberPicker
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
@@ -45,9 +45,11 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import io.github.gretchycat.infiniselect.EmbeddedFileBrowser
+import io.github.gretchycat.infiniselect.FolderStorage
 import io.github.gretchycat.infiniselect.SelectionAction
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class HomeActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
@@ -80,9 +82,18 @@ class HomeActivity : Activity() {
                 reply?.writeString(CALLBACK_DESCRIPTOR)
                 return true
             }
-            if (code != CALLBACK_DRAG && code != CALLBACK_REFRESH) return super.onTransact(code, data, reply, flags)
+            if (code != CALLBACK_DRAG && code != CALLBACK_REFRESH && code != CALLBACK_ADD_TO_HOME) {
+                return super.onTransact(code, data, reply, flags)
+            }
             data.enforceInterface(CALLBACK_DESCRIPTOR)
             if (data.readInt() != CALLBACK_VERSION) return false
+            if (code == CALLBACK_ADD_TO_HOME) {
+                val uri = data.readString()?.let(Uri::parse) ?: return false
+                runOnUiThread {
+                    if (started && !isDestroyed) requestUnlockForAction { copyToDesktop(uri) }
+                }
+                return true
+            }
             if (code == CALLBACK_DRAG) {
                 val action = data.readInt()
                 val payload = Bundle().apply {
@@ -119,14 +130,20 @@ class HomeActivity : Activity() {
     private lateinit var editLowerButton: Button
     private lateinit var editRaiseButton: Button
     private lateinit var editMarginsButton: PressOnlyButton
+    private lateinit var editPropertiesButton: Button
     private lateinit var cancelEditButton: Button
     private lateinit var saveButton: Button
     private lateinit var removeButton: Button
-    private lateinit var syncIndicator: View
     private lateinit var browserBackdrops: BrowserBackdrops
     private lateinit var status: TextView
     private var browser: EmbeddedFileBrowser? = null
     private var browserRoot: android.net.Uri? = null
+    private val folderWidgetSlots = linkedMapOf<String, FrameLayout>()
+    private val folderWidgetBrowsers = linkedMapOf<String, EmbeddedFileBrowser>()
+    private val folderWidgetRootConfigs = mutableMapOf<String, Pair<FolderWidgetRoot, String?>>()
+    private val folderWidgetRequestVersions = mutableMapOf<String, Int>()
+    private var pendingFolderLocationItem: WorkspaceItem? = null
+    private var pendingFolderLocationAddsWidget = false
     private var dock: EmbeddedFileBrowser? = null
     private var dockDetails: Programs.Dock? = null
 
@@ -147,11 +164,42 @@ class HomeActivity : Activity() {
     private var loadingCategory: String? = null
     private var loadingDock = false
     private var requestedCategory: String? = null
-    private var pendingPinnedShortcut: android.net.Uri? = null
     private var openFromNotice = false
     private var editor: WorkspaceEditor? = null
     private var displayedLayout = WorkspaceLayout()
     private var pendingHostedWidget: HostedWidget? = null
+    private var workspacePinching = false
+    private var pinchEventInWorkspace = false
+    private var pinchStartLayout: WorkspaceLayout? = null
+    private var pinchSlotSizeDp = WorkspaceLayout.DEFAULT_SLOT_SIZE_DP.toFloat()
+    private var pinchChanged = false
+    private val workspaceScaleDetector by lazy {
+        ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                if (!pinchEventInWorkspace || layoutLocked || !layoutLoaded || saving ||
+                    loadingWorkspace || editor != null
+                ) return false
+                workspacePinching = true
+                pinchStartLayout = layout
+                pinchSlotSizeDp = (layout.orientationSlotSizeDp ?: layout.slotSizeDp ?: defaultSlotSizeDp()).toFloat()
+                pinchChanged = false
+                workspace.setPinchZooming(true)
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (!workspacePinching) return false
+                pinchSlotSizeDp = (pinchSlotSizeDp * detector.scaleFactor)
+                    .coerceIn(WorkspaceLayout.MIN_SLOT_DP.toFloat(), WorkspaceLayout.MAX_SLOT_DP.toFloat())
+                val slotSizeDp = pinchSlotSizeDp.roundToInt()
+                if (slotSizeDp != layout.orientationSlotSizeDp) {
+                    pinchChanged = true
+                    previewWorkspaceSlotSize(slotSizeDp)
+                }
+                return true
+            }
+        })
+    }
 
     private fun refreshDesktop() {
         desktopRefreshPending = true
@@ -159,7 +207,10 @@ class HomeActivity : Activity() {
     }
 
     private fun onSyncState(state: LaunchApplication.SyncState) {
-        syncIndicator.visibility = if (state is LaunchApplication.SyncState.Checking) View.VISIBLE else View.GONE
+        if (state is LaunchApplication.SyncState.Checking) {
+            Toast.makeText(this, R.string.checking_programs, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (state !is LaunchApplication.SyncState.Finished) return
         state.result.onSuccess {
             if (layoutLoaded) status.visibility = View.GONE
@@ -171,6 +222,61 @@ class HomeActivity : Activity() {
         }.onFailure {
             showStatus(getString(R.string.sync_delayed, it.message ?: getString(R.string.programs_unavailable)))
         }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!::workspace.isInitialized) return super.dispatchTouchEvent(event)
+        val wasPinching = workspacePinching
+        pinchEventInWorkspace = pointersInsideWorkspace(event)
+        workspaceScaleDetector.onTouchEvent(event)
+        if (!wasPinching && workspacePinching) {
+            val cancel = MotionEvent.obtain(event).apply { setAction(MotionEvent.ACTION_CANCEL) }
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+        }
+        if (workspacePinching) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_UP -> finishWorkspacePinch(commit = true)
+                MotionEvent.ACTION_CANCEL -> finishWorkspacePinch(commit = false)
+            }
+            return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun pointersInsideWorkspace(event: MotionEvent): Boolean {
+        if (!workspace.isShown || workspace.width <= 0 || workspace.height <= 0) return false
+        val location = IntArray(2)
+        workspace.getLocationOnScreen(location)
+        val bounds = Rect(location[0], location[1], location[0] + workspace.width, location[1] + workspace.height)
+        return (0 until event.pointerCount).all { index ->
+            bounds.contains(event.getRawX(index).toInt(), event.getRawY(index).toInt())
+        }
+    }
+
+    private fun previewWorkspaceSlotSize(slotSizeDp: Int) {
+        val previousDisplay = displayedLayout
+        layout = projectedLayout(slotSizeDp)
+        displayedLayout = layout
+        if (openFromNotice && layout.programs == null) {
+            val position = previousDisplay.programs
+                ?.fitToGrid(layout.grid)
+                ?: workspace.findSpace(1, 1, minSpan = 2)
+                    ?.fitToGrid(layout.grid)
+            if (position != null) displayedLayout = layout.copy(programs = position)
+        }
+        workspace.setWorkspace(displayedLayout)
+    }
+
+    private fun finishWorkspacePinch(commit: Boolean) {
+        val original = pinchStartLayout
+        val shouldSave = commit && pinchChanged
+        workspacePinching = false
+        pinchStartLayout = null
+        pinchChanged = false
+        workspace.setPinchZooming(false)
+        if (shouldSave) saveWorkspace(layout)
+        else if (!commit && original != null) applyWorkspace(original)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,23 +296,6 @@ class HomeActivity : Activity() {
                 insets
             }
         }
-        syncIndicator = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = panel(0xDF18282D.toInt())
-            setPadding(dp(8), 0, dp(10), 0)
-            visibility = View.GONE
-            addView(ProgressBar(this@HomeActivity).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(16), dp(16)))
-            addView(TextView(this@HomeActivity).apply {
-                setText(R.string.checking_programs)
-                setTextColor(Color.WHITE)
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        }
-        root.addView(syncIndicator, LinearLayout.LayoutParams(-2, dp(32)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-        })
         root.setOnDragListener { view, event -> handleDesktopDrop(view, event) }
         workspace = WorkspaceView(this).apply {
             setOnLongClickListener {
@@ -278,6 +367,11 @@ class HomeActivity : Activity() {
             setText(R.string.remove_widget)
             setOnClickListener { finishEditing(remove = true) }
         }
+        editPropertiesButton = Button(this).apply {
+            setText(R.string.folder_properties_button)
+            setOnClickListener { editor?.item?.let(::showFolderProperties) }
+            visibility = View.GONE
+        }
         val selectionRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             addView(editPreviousButton, LinearLayout.LayoutParams(dp(40), -1))
@@ -291,6 +385,7 @@ class HomeActivity : Activity() {
             gravity = Gravity.CENTER
             addView(cancelEditButton, LinearLayout.LayoutParams(0, -1, 1f))
             addView(removeButton, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(editPropertiesButton, LinearLayout.LayoutParams(0, -1, 1f))
             addView(saveButton, LinearLayout.LayoutParams(0, -1, 1f))
         }
         editControls = LinearLayout(this).apply {
@@ -312,9 +407,10 @@ class HomeActivity : Activity() {
             beginEditing(WorkspaceItem.Clock, getString(R.string.clock_widget))
         }.apply { addView(clock, FrameLayout.LayoutParams(-1, -1)) })
         programsSlot = WidgetHoldFrame(this) {
-            beginEditing(WorkspaceItem.Programs, getString(R.string.programs))
+            beginEditing(WorkspaceItem.Programs, getString(R.string.folder_widget))
         }
         workspace.putWidget(WorkspaceItem.Programs, programsSlot)
+        workspace.setGuideExclusionViews { listOf(programsSlot, dockSlot) + folderWidgetSlots.values }
 
         status = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -337,6 +433,11 @@ class HomeActivity : Activity() {
                 if (projected != layout) {
                     closeEditor()
                     applyWorkspace(projected)
+                    val orientation = workspaceOrientation()
+                    if (layoutLoaded && !storedLayout.boundsRecoveredInMemory && width > 0 && height > 0 &&
+                        storedLayout.arrangements[orientation] != projected.arrangement()) {
+                        saveWorkspace(projected, persistProjection = true)
+                    }
                 }
             }
         }
@@ -354,10 +455,6 @@ class HomeActivity : Activity() {
         super.onStart()
         started = true
         registerDragHost(homeCallbacks)
-        pendingPinnedShortcut?.also { uri ->
-            pendingPinnedShortcut = null
-            openPinnedShortcut(uri)
-        }
         clock.start()
         applicationWidgets.start()
         if (dock == null) openDock() else dock?.refresh()
@@ -375,6 +472,10 @@ class HomeActivity : Activity() {
     override fun onStop() {
         dockConfigurationDialog?.dismiss()
         workspace.cancelDesktopMove()
+        workspacePinching = false
+        pinchStartLayout = null
+        pinchChanged = false
+        workspace.setPinchZooming(false)
         workspace.showDropGrid(false)
         folderDragPreview.close()
         started = false
@@ -409,6 +510,14 @@ class HomeActivity : Activity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == FOLDER_TREE_REQUEST) {
+            if (resultCode == RESULT_OK && data != null) acceptFolderTree(data)
+            else {
+                pendingFolderLocationItem = null
+                pendingFolderLocationAddsWidget = false
+            }
+            return
+        }
         if (!clock.onResult(requestCode, resultCode) && !applicationWidgets.onResult(requestCode, resultCode)) {
             super.onActivityResult(requestCode, resultCode, data)
         }
@@ -417,10 +526,10 @@ class HomeActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == ACTION_OPEN_PINNED_SHORTCUT) {
-            closeEditor()
-            val target = intent.data
-            if (started && target != null) openPinnedShortcut(target) else pendingPinnedShortcut = target
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            launcher.requestSync()
+            desktopLaunchers.invalidateAppearances(searchHigherAuthority = true)
+            refreshDesktop()
             return
         }
         if (readDestination(intent) && started) {
@@ -430,33 +539,12 @@ class HomeActivity : Activity() {
     }
 
     private fun readDestination(intent: Intent): Boolean {
-        if (intent.action == ACTION_OPEN_PINNED_SHORTCUT) {
-            pendingPinnedShortcut = intent.data
-            return true
-        }
         if (intent.action != LaunchApplication.OPEN_PROGRAMS) return false
         openFromNotice = true
         requestedCategory = intent.getStringExtra(LaunchApplication.EXTRA_CATEGORY)
         return true
     }
 
-    private fun openPinnedShortcut(uri: android.net.Uri) {
-        if (uri.scheme != "infinilaunch-shortcut" || uri.authority != "shortcut" ||
-            uri.pathSegments.size != 2 || uri.getQueryParameter("pin").isNullOrBlank()
-        ) {
-            Toast.makeText(this, R.string.open_failed, Toast.LENGTH_SHORT).show()
-            return
-        }
-        selectionWorker.execute {
-            val result = runCatching { Programs(applicationContext).openSelection(uri) }
-            runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
-                result.mapCatching(::openFromHome).onFailure {
-                    Toast.makeText(this, it.message ?: getString(R.string.open_failed), Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
 
     @Suppress("DEPRECATION")
     private fun readDraggedBitmap(data: Parcel): Bitmap? = if (Build.VERSION.SDK_INT >= 33) {
@@ -504,11 +592,23 @@ class HomeActivity : Activity() {
                             storedLayout = loaded
                             layoutLoaded = true
                             applyWorkspace()
-                            val pending = pendingHostedWidget
-                            pendingHostedWidget = null
-                            if (pending != null) addHostedWidget(pending)
-                            else if (layout.clockPlacement != null) clock.bindAutomatically()
-                            if (desktopRefreshPending) loadWorkspace()
+                            val orientation = workspaceOrientation()
+                            val projected = layout
+                            val persistProjection = !loaded.boundsRecoveredInMemory &&
+                                workspace.width > 0 && workspace.height > 0 &&
+                                loaded.arrangements[orientation] != projected.arrangement()
+                            val continueLoading = {
+                                if (started && !isDestroyed && version == generation) {
+                                    val pending = pendingHostedWidget
+                                    pendingHostedWidget = null
+                                    if (pending != null) addHostedWidget(pending)
+                                    else if (layout.clockPlacement != null) clock.bindAutomatically()
+                                    if (desktopRefreshPending) loadWorkspace()
+                                }
+                            }
+                            if (persistProjection) {
+                                saveWorkspace(projected, persistProjection = true, onFinished = continueLoading)
+                            } else continueLoading()
                         }
                     }
                     val previous = desktop?.name
@@ -529,18 +629,40 @@ class HomeActivity : Activity() {
         workspaceName: String,
         entry: Programs.DesktopEntry,
         iconSize: Int,
+        searchHigherAuthority: Boolean,
         complete: (Programs.DesktopAppearance?) -> Unit,
     ) {
         appearanceWorker.execute {
             val appearance = runCatching {
-                Programs(applicationContext).desktopAppearance(workspaceName, entry.filename, iconSize)
+                Programs(applicationContext).desktopAppearance(
+                    workspaceName, entry.filename, iconSize, searchHigherAuthority,
+                )
             }.getOrNull()
             runOnUiThread { if (!isDestroyed) complete(appearance) }
         }
     }
 
-    private fun projectedLayout(columns: Int = storedLayout.grid.columns) =
-        storedLayout.forDesktop(desktop?.files.orEmpty().map { it.filename }, workspace.width, workspace.height, columns)
+    private fun workspaceOrientation(): WorkspaceOrientation =
+        if (workspace.width > 0 && workspace.height > 0) {
+            WorkspaceOrientation.fromArea(workspace.width, workspace.height)
+        } else if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            WorkspaceOrientation.LANDSCAPE
+        } else {
+            WorkspaceOrientation.PORTRAIT
+        }
+
+    private fun defaultSlotSizeDp() = WorkspaceLayout.DEFAULT_SLOT_SIZE_DP
+
+    private fun projectedLayout(slotSizeDp: Int? = null) =
+        storedLayout.forDesktop(
+            desktop?.files.orEmpty().map { it.filename },
+            workspace.width,
+            workspace.height,
+            resources.displayMetrics.density,
+            defaultSlotSizeDp(),
+            workspaceOrientation(),
+            slotSizeDp,
+        )
 
     private fun installWorkspaceGesture() {
         var startX = 0f
@@ -597,6 +719,7 @@ class HomeActivity : Activity() {
         }
         clock.show(layout.clock)
         applicationWidgets.render(layout.hosted)
+        renderFolderWidgets(layout.folderWidgets)
         desktop?.let { desktopLaunchers.show(it.name, it.files) }
             ?: desktopLaunchers.show("", emptyList())
         if (displayedLayout.programs != null) openPrograms(requestedCategory)
@@ -611,30 +734,139 @@ class HomeActivity : Activity() {
 
     private fun openPrograms(target: String?, reset: Boolean = false) {
         if (displayedLayout.programs == null || (loadingPrograms && target == loadingCategory && !reset)) return
+        val returningToProgramsRoot = openFromNotice && target == null && requestedCategory != null
         requestedCategory = target
         loadingCategory = target
         loadingPrograms = true
         val version = ++directoryRequest
-        if (browser == null) showSlotMessage(programsSlot, getString(R.string.opening_programs))
+        if (browser == null) showSlotMessage(programsSlot, getString(R.string.opening_folder))
         worker.execute {
-            val result = runCatching { Programs(applicationContext).directory(target) }
+            val result = runCatching {
+                val location = if (openFromNotice && (target != null || returningToProgramsRoot)) {
+                    val directory = Programs(applicationContext).directory(target)
+                    directory.uri to (directory.category?.replace("/", " › ")
+                        ?: getString(R.string.folder_root_programs))
+                } else resolveFolderLocation(displayedLayout.programsRoot, displayedLayout.folderUri)
+                location
+            }
             runOnUiThread {
                 if (!started || version != directoryRequest) return@runOnUiThread
                 loadingPrograms = false
-                result.onSuccess { directory ->
-                    requestedCategory = directory.category
-                    val label = directory.category?.replace("/", " › ") ?: getString(R.string.programs)
+                result.onSuccess { (uri, label) ->
+                    requestedCategory = if (openFromNotice) target else null
                     val old = browser
-                    if (old != null && browserRoot == directory.uri && !reset) old.refresh()
+                    if (old != null && browserRoot == uri && !reset) old.refresh()
                     else {
-                        val view = createBrowser(programsSlot, directory.uri, label) { openPrograms(requestedCategory) }
+                        val view = createBrowser(
+                            programsSlot,
+                            uri,
+                            label,
+                            { openPrograms(requestedCategory) },
+                            item = WorkspaceItem.Programs,
+                            lockToDirectory = uri != null,
+                        )
                         browser = view
-                        browserRoot = directory.uri
+                        browserRoot = uri
                     }
                 }.onFailure {
                     browser = null
+                    browserRoot = null
                     showSlotMessage(programsSlot, it.message ?: getString(R.string.programs_unavailable)) {
                         retry()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resolveFolderLocation(root: FolderWidgetRoot, customUri: String?): Pair<android.net.Uri?, String> =
+        when (root) {
+            FolderWidgetRoot.PROGRAMS ->
+                Programs(applicationContext).directory(null).uri to getString(R.string.folder_root_programs)
+            FolderWidgetRoot.INTERNAL_STORAGE -> {
+                val entry = FolderStorage.list(applicationContext, null).entries.firstOrNull {
+                    it.name.equals("Internal storage", ignoreCase = true) ||
+                        it.label.equals("Internal storage", ignoreCase = true)
+                } ?: error(getString(R.string.folder_internal_storage_unavailable))
+                entry.uri to getString(R.string.folder_root_internal_storage)
+            }
+            FolderWidgetRoot.VIRTUAL_ROOT ->
+                null to getString(R.string.folder_root_virtual)
+            FolderWidgetRoot.CUSTOM -> {
+                val uri = customUri?.let(android.net.Uri::parse) ?: error(getString(R.string.folder_location_unavailable))
+                if (uri.scheme.equals("content", ignoreCase = true)) shareFolderLocation(uri)
+                val name = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
+                    ?.takeIf(String::isNotBlank) ?: getString(R.string.folder_widget)
+                uri to name
+            }
+        }
+
+    private fun folderWidgetLabel(widget: FolderBrowserWidget): String =
+        if (widget.root == FolderWidgetRoot.CUSTOM) {
+            widget.uri?.let(android.net.Uri::parse)?.lastPathSegment
+                ?.substringAfterLast(':')?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+                ?: getString(R.string.folder_widget)
+        } else when (widget.root) {
+            FolderWidgetRoot.PROGRAMS -> getString(R.string.folder_root_programs)
+            FolderWidgetRoot.INTERNAL_STORAGE -> getString(R.string.folder_root_internal_storage)
+            FolderWidgetRoot.VIRTUAL_ROOT -> getString(R.string.folder_root_virtual)
+            FolderWidgetRoot.CUSTOM -> getString(R.string.folder_widget)
+        }
+
+    private fun renderFolderWidgets(widgets: List<FolderBrowserWidget>) {
+        val desired = widgets.map { it.id }.toSet()
+        (folderWidgetSlots.keys - desired).forEach { id ->
+            folderWidgetRequestVersions[id] = (folderWidgetRequestVersions[id] ?: 0) + 1
+            workspace.removeWidget(WorkspaceItem.FolderBrowser(id))
+            folderWidgetSlots.remove(id)
+            folderWidgetBrowsers.remove(id)
+            folderWidgetRootConfigs.remove(id)
+        }
+        widgets.forEach { widget ->
+            val item = widget.item()
+            val slot = folderWidgetSlots.getOrPut(widget.id) {
+                WidgetHoldFrame(this) {
+                    val current = displayedLayout.folderWidgets.firstOrNull { it.id == widget.id } ?: widget
+                    beginEditing(item, folderWidgetLabel(current))
+                }
+            }
+            workspace.putWidget(item, slot)
+            val rootConfig = widget.root to widget.uri
+            if (folderWidgetRootConfigs[widget.id] == rootConfig) {
+                folderWidgetBrowsers[widget.id]?.refresh()
+            } else {
+                openFolderWidget(widget, slot)
+            }
+        }
+    }
+
+    private fun openFolderWidget(widget: FolderBrowserWidget, slot: FrameLayout) {
+        val id = widget.id
+        val requestVersion = (folderWidgetRequestVersions[id] ?: 0) + 1
+        folderWidgetRequestVersions[id] = requestVersion
+        val activityGeneration = generation
+        worker.execute {
+            val result = runCatching { resolveFolderLocation(widget.root, widget.uri) }
+            runOnUiThread {
+                if (!started || activityGeneration != generation ||
+                    folderWidgetRequestVersions[id] != requestVersion ||
+                    displayedLayout.folderWidgets.none { it.id == id && it.root == widget.root && it.uri == widget.uri }
+                ) return@runOnUiThread
+                result.onSuccess { (uri, label) ->
+                    folderWidgetRootConfigs[id] = widget.root to widget.uri
+                    folderWidgetBrowsers[id] = createBrowser(
+                        slot,
+                        uri,
+                        label,
+                        { displayedLayout.folderWidgets.firstOrNull { it.id == id }?.let { openFolderWidget(it, slot) } },
+                        item = widget.item(),
+                        lockToDirectory = uri != null,
+                    )
+                }.onFailure { error ->
+                    folderWidgetBrowsers.remove(id)
+                    folderWidgetRootConfigs.remove(id)
+                    showSlotMessage(slot, error.message ?: getString(R.string.programs_unavailable)) {
+                        displayedLayout.folderWidgets.firstOrNull { it.id == id }?.let { openFolderWidget(it, slot) }
                     }
                 }
             }
@@ -653,7 +885,7 @@ class HomeActivity : Activity() {
                 result.onSuccess { details ->
                     dockDetails = details
                     applyDockHeight(details.settings.heightDp)
-                    dock = createBrowser(dockSlot, details.uri, getString(R.string.dock)) { openDock() }
+                    dock = createBrowser(dockSlot, details.uri, getString(R.string.dock), { openDock() })
                 }.onFailure { error ->
                     dock = null
                     val reason = error.message?.takeIf(String::isNotBlank)
@@ -665,30 +897,59 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun createBrowser(slot: FrameLayout, uri: android.net.Uri, label: String, reopen: () -> Unit): EmbeddedFileBrowser {
+    private fun createBrowser(
+        slot: FrameLayout,
+        uri: android.net.Uri?,
+        label: String,
+        reopen: () -> Unit,
+        item: WorkspaceItem? = null,
+        lockToDirectory: Boolean = uri != null,
+    ): EmbeddedFileBrowser {
+        val managedItem = item ?: WorkspaceItem.Programs.takeIf { slot === programsSlot }
         val view = EmbeddedFileBrowser(this).apply {
             onRequestOpen = reopen
             onSelected = { openSelectedEntry(it.contentUri) }
-            if (slot === programsSlot) {
-                fileActions = listOf(SelectionAction(WORKSPACE_EDIT_ACTION, getString(R.string.edit_widget)))
-                onFileAction = { action, _ ->
-                    if (action == WORKSPACE_EDIT_ACTION && parent === programsSlot) {
-                        beginEditing(WorkspaceItem.Programs, getString(R.string.programs))
+            if (managedItem != null) {
+                fileActions = listOf(
+                    SelectionAction(WORKSPACE_EDIT_ACTION, getString(R.string.edit_widget)),
+                    SelectionAction(COPY_TO_DESKTOP_ACTION, getString(R.string.copy_to_desktop)),
+                )
+                onFileAction = { action, selected ->
+                    when {
+                        action == WORKSPACE_EDIT_ACTION && parent === slot ->
+                            beginEditing(managedItem, if (managedItem == WorkspaceItem.Programs)
+                                getString(R.string.folder_widget)
+                            else displayedLayout.folderWidgets.firstOrNull {
+                                it.id == (managedItem as? WorkspaceItem.FolderBrowser)?.id
+                            }?.let(::folderWidgetLabel) ?: getString(R.string.folder_widget))
+                        action == COPY_TO_DESKTOP_ACTION -> requestUnlockForAction {
+                            copyToDesktop(selected.authoritativeUri)
+                        }
                     }
                 }
             } else if (slot === dockSlot) {
                 fileActions = listOf(SelectionAction(DOCK_CONFIGURATION_ACTION, "Dock settings"))
                 onFileAction = { action, item ->
-                    if (action == DOCK_CONFIGURATION_ACTION) showDockConfiguration(item.authoritativeUri, item.name)
+                    if (action == DOCK_CONFIGURATION_ACTION) showDockItemMenu(item.authoritativeUri, item.name)
                 }
             }
             onError = { message ->
                 if (parent === slot) {
-                    if (slot === programsSlot) browser = null else dock = null
+                    when {
+                        slot === programsSlot -> {
+                            browser = null
+                            browserRoot = null
+                        }
+                        slot === dockSlot -> dock = null
+                        managedItem is WorkspaceItem.FolderBrowser -> {
+                            folderWidgetBrowsers.remove(managedItem.id)
+                            folderWidgetRootConfigs.remove(managedItem.id)
+                        }
+                    }
                     showSlotMessage(slot, message, reopen)
                 }
             }
-            open(uri, label, lockToDirectory = true)
+            open(uri, label, lockToDirectory = lockToDirectory)
         }
         slot.removeAllViews()
         slot.addView(view, FrameLayout.LayoutParams(-1, -1))
@@ -697,13 +958,12 @@ class HomeActivity : Activity() {
 
     private fun openSelectedEntry(uri: android.net.Uri) = resolveAndOpen { it.openSelection(uri) }
 
-    private fun calculatedDockIcons(heightDp: Int): Int {
+    private fun calculatedDockIcons(slotWidthDp: Int): Int {
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val widthPx = if (::dockSlot.isInitialized && dockSlot.width > 0) dockSlot.width
             else resources.displayMetrics.widthPixels
         val widthDp = (widthPx / density).toInt().coerceAtLeast(1)
-        val iconDp = (heightDp - 32).coerceIn(24, 128)
-        return (widthDp / (iconDp + 12)).coerceAtLeast(1)
+        return (widthDp / slotWidthDp).coerceAtLeast(1)
     }
 
     private fun applyDockHeight(heightDp: Int) {
@@ -713,7 +973,34 @@ class HomeActivity : Activity() {
         dockHost.layoutParams = params
     }
 
-    private fun showDockConfiguration(uri: android.net.Uri, itemName: String) {
+    private fun showDockItemMenu(uri: android.net.Uri, itemName: String) {
+        if (layoutLocked) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.layout_locked_title)
+                .setMessage(R.string.layout_locked_prompt)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.unlock_layout) { _, _ ->
+                    toggleLayoutLock()
+                    showDockItemMenu(uri, itemName)
+                }
+                .show()
+            return
+        }
+        val actions = listOf<Pair<String, () -> Unit>>(
+            getString(R.string.change_icon) to { resolveAndOpen { it.changeIcon(uri) } },
+            getString(R.string.move_dock_item_earlier) to { runDockAction(DOCK_MOVE_EARLIER_ACTION, uri) },
+            getString(R.string.move_dock_item_later) to { runDockAction(DOCK_MOVE_LATER_ACTION, uri) },
+            getString(R.string.remove_from_dock) to { runDockAction(DOCK_REMOVE_ACTION, uri) },
+            getString(R.string.dock_settings) to { showDockConfiguration(itemName) },
+        )
+        AlertDialog.Builder(this)
+            .setTitle(itemName)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showDockConfiguration(itemName: String) {
         val details = dockDetails ?: return
         if (!details.supportsSettings || details.configXml == null) {
             Toast.makeText(this, R.string.folder_update_needed, Toast.LENGTH_LONG).show()
@@ -736,39 +1023,8 @@ class HomeActivity : Activity() {
         }
 
         addLabel("Selected: $itemName")
-        val itemActions = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            addView(Button(this@HomeActivity).apply {
-                text = "Earlier"
-                setOnClickListener {
-                    dockConfigurationDialog?.dismiss()
-                    runDockAction(DOCK_MOVE_EARLIER_ACTION, uri)
-                }
-            }, LinearLayout.LayoutParams(0, dp(46), 1f))
-            addView(Button(this@HomeActivity).apply {
-                text = "Later"
-                setOnClickListener {
-                    dockConfigurationDialog?.dismiss()
-                    runDockAction(DOCK_MOVE_LATER_ACTION, uri)
-                }
-            }, LinearLayout.LayoutParams(0, dp(46), 1f))
-            addView(Button(this@HomeActivity).apply {
-                text = "Remove"
-                setOnClickListener {
-                    dockConfigurationDialog?.dismiss()
-                    runDockAction(DOCK_REMOVE_ACTION, uri)
-                }
-            }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        }
-        content.addView(itemActions, LinearLayout.LayoutParams(-1, dp(48)))
-        content.addView(View(this), LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(8)
-            bottomMargin = dp(2)
-        })
-        addLabel("Dock options", 2)
-
         val heightLabel = addLabel("Height: ${initial.heightDp} dp", 2)
-        val iconsLabel = addLabel("Icons before scrolling: ${calculatedDockIcons(initial.heightDp)} (automatic)", 2)
+        val iconsLabel = addLabel("Slots before scrolling: ${calculatedDockIcons(initial.slotWidthDp)} at ${initial.slotWidthDp} dp", 2)
         val heightSeek = SeekBar(this).apply {
             max = 144
             progress = initial.heightDp - 56
@@ -776,13 +1032,27 @@ class HomeActivity : Activity() {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     val height = progress + 56
                     heightLabel.text = "Height: $height dp"
-                    iconsLabel.text = "Icons before scrolling: ${calculatedDockIcons(height)} (automatic)"
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
                 override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
             })
         }
         content.addView(heightSeek, LinearLayout.LayoutParams(-1, dp(34)))
+
+        val slotWidthLabel = addLabel("Slot width: ${initial.slotWidthDp} dp", 2)
+        val slotWidthPicker = NumberPicker(this).apply {
+            minValue = WorkspaceLayout.MIN_SLOT_DP
+            maxValue = WorkspaceLayout.MAX_SLOT_DP
+            value = initial.slotWidthDp.coerceIn(minValue, maxValue)
+            wrapSelectorWheel = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            contentDescription = "Dock slot width in dp"
+            setOnValueChangedListener { _, _, value ->
+                slotWidthLabel.text = "Slot width: $value dp"
+                iconsLabel.text = "Slots before scrolling: ${calculatedDockIcons(value)} at $value dp"
+            }
+        }
+        content.addView(slotWidthPicker, LinearLayout.LayoutParams(-1, dp(56)))
 
         val colorOptions = mutableListOf(
             "Wallpaper theme" to null,
@@ -903,6 +1173,7 @@ class HomeActivity : Activity() {
                     settingsButtons.forEach { it.isEnabled = false }
                     val newSettings = Programs.DockSettings(
                         heightDp = 56 + heightSeek.progress,
+                        slotWidthDp = slotWidthPicker.value,
                         backgroundAlpha = alphaSeek.progress,
                         backgroundColor = colorOptions[colorSpinner.selectedItemPosition].second,
                         borderAlpha = borderAlphaSeek.progress,
@@ -974,25 +1245,60 @@ class HomeActivity : Activity() {
         resolveAndOpen { it.openDesktopEntry(selected.name, filename) }
     }
 
-    /** App links and pinned Android shortcuts start from Home without opening Folder's UI. */
+    /** App links start from Home without opening Folder's UI. */
     private fun launchDesktopTarget(entry: Programs.DesktopEntry): Boolean {
         val packageName = entry.packageName ?: return false
+        if (!isProgramInstalled(packageName)) {
+            offerProgramInstall(packageName, entry.label)
+            return true
+        }
         return try {
-            val shortcutId = entry.shortcutId
-            if (shortcutId != null) {
-                val launcherApps = getSystemService(LauncherApps::class.java)
-                check(launcherApps.hasShortcutHostPermission()) { getString(R.string.pin_home_required) }
-                launcherApps.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
-            } else {
-                val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-                    ?: error(getString(R.string.open_failed))
-                startActivity(launchIntent)
-            }
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+                ?: run {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null)))
+                    return true
+                }
+            startActivity(launchIntent)
             true
         } catch (error: Exception) {
             Toast.makeText(this, error.message ?: getString(R.string.open_failed), Toast.LENGTH_SHORT).show()
             true
         }
+    }
+
+    private fun openProgramOrOfferInstall(packageName: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent != null) {
+            startActivity(launchIntent)
+        } else if (isProgramInstalled(packageName)) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", packageName, null)))
+        } else {
+            offerProgramInstall(packageName)
+        }
+    }
+
+    private fun isProgramInstalled(packageName: String): Boolean =
+        runCatching { packageManager.getApplicationInfo(packageName, 0) }.isSuccess
+
+    private fun offerProgramInstall(packageName: String, label: String = packageName) {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.program_missing_title, label))
+            .setMessage(R.string.program_missing_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.find_program) { _, _ ->
+                val market = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=${android.net.Uri.encode(packageName)}"))
+                val web = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                    "https://play.google.com/store/apps/details?id=${android.net.Uri.encode(packageName)}"))
+                val hasStore = runCatching {
+                    packageManager.queryIntentActivities(market, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
+                }.getOrDefault(false)
+                val target = if (hasStore) market else web
+                runCatching { startActivity(Intent.createChooser(target, getString(R.string.find_program_chooser, label))) }
+                    .onFailure { error -> Toast.makeText(this, error.message ?: getString(R.string.open_failed), Toast.LENGTH_LONG).show() }
+            }
+            .show()
     }
 
     private fun transferDesktopEntry(entry: Programs.DesktopEntry, destination: String? = null, move: Boolean) {
@@ -1113,7 +1419,12 @@ class HomeActivity : Activity() {
         workspace.showDropGrid(cell != null, cell?.takeIf { workspace.canPlace(it) })
     }
 
-    private fun routeDrop(screen: PointF, entry: String? = null, token: String? = null): Boolean {
+    private fun routeDrop(
+        screen: PointF,
+        entry: String? = null,
+        token: String? = null,
+        preferredDrop: WorkspacePlacement? = null,
+    ): Boolean {
         if (!started || !layoutLoaded || loadingWorkspace || saving || editor != null) return false
         val selected = desktop ?: return false
         val folder = browserPoint(screen, browser, "programs") ?: browserPoint(screen, dock, "dock")
@@ -1122,9 +1433,13 @@ class HomeActivity : Activity() {
             return false
         }
         val point = screen.relativeTo(workspace)
-        val cell = workspace.cellAt(point.x, point.y)
-        val target = selected.files.firstOrNull { it.folder && it.filename != entry &&
-            cell != null && layout.launchers[it.filename] == cell }
+        val cell = preferredDrop ?: workspace.cellAt(point.x, point.y, entry?.let { layout.launchers[it] })
+        val workspaceGeometry = WorkspaceGeometry(layout.grid, workspace.width, workspace.height)
+        val target = selected.files.firstOrNull { item ->
+            item.folder && item.filename != entry && layout.launchers[item.filename]?.let { placement ->
+                workspaceGeometry.bounds(placement, 0, 0).contains(point.x.toInt(), point.y.toInt())
+            } == true
+        }
         val free = cell?.takeIf { workspace.canPlace(it, entry?.let { name -> WorkspaceItem.Launcher(name) }) }
         val occupied = cell != null && free == null && target == null && folder == null
         val expected = savedLayout
@@ -1161,8 +1476,9 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun dropDesktopItem(source: Programs.DesktopEntry, x: Float, y: Float): Boolean =
-        routeDrop(PointF(x, y).offsetFrom(workspace), entry = source.filename)
+    private fun dropDesktopItem(source: Programs.DesktopEntry, drop: WorkspaceView.DesktopMoveDrop): Boolean =
+        routeDrop(PointF(drop.point.x, drop.point.y).offsetFrom(workspace), entry = source.filename,
+            preferredDrop = drop.placement)
 
     private fun showDesktopItemMenu(entry: Programs.DesktopEntry) {
         if (editor != null || loadingWorkspace || saving) return
@@ -1170,6 +1486,7 @@ class HomeActivity : Activity() {
         val actions = buildList<Pair<Int, () -> Unit>> {
             add(R.string.open_desktop_item to { openDesktopEntry(entry.filename) })
             if (!layoutLocked) {
+                add(R.string.change_icon to { resolveAndOpen { it.changeDesktopEntryIcon(selected, entry.filename) } })
                 add(R.string.move_on_desktop to { beginEditing(WorkspaceItem.Launcher(entry.filename), entry.label) })
                 add(R.string.move_desktop_item_to to { transferDesktopEntry(entry, move = true) })
                 add(R.string.copy_desktop_item_to to { transferDesktopEntry(entry, move = false) })
@@ -1203,16 +1520,7 @@ class HomeActivity : Activity() {
                 refreshDesktop()
                 dock?.refresh()
             }
-            is Programs.OpenTarget.App -> {
-                val intent = packageManager.getLaunchIntentForPackage(target.packageName)
-                    ?: Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", target.packageName, null))
-                startActivity(intent)
-            }
-            is Programs.OpenTarget.Pin -> {
-                val launcherApps = getSystemService(LauncherApps::class.java)
-                check(launcherApps.hasShortcutHostPermission()) { getString(R.string.pin_home_required) }
-                launcherApps.startShortcut(target.packageName, target.id, null, null, Process.myUserHandle())
-            }
+            is Programs.OpenTarget.App -> openProgramOrOfferInstall(target.packageName)
             is Programs.OpenTarget.Launch -> {
                 val options = ActivityOptions.makeBasic()
                 if (Build.VERSION.SDK_INT >= 36) {
@@ -1278,6 +1586,175 @@ class HomeActivity : Activity() {
         workspace.setLayoutLocked(layoutLocked)
         Toast.makeText(this, if (layoutLocked) R.string.layout_locked_notice else R.string.layout_unlocked_notice,
             Toast.LENGTH_SHORT).show()
+    }
+
+    private fun requestUnlockForAction(action: () -> Unit) {
+        if (!layoutLocked) {
+            action()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.layout_locked_title)
+            .setMessage(R.string.layout_locked_prompt)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.unlock_layout) { _, _ ->
+                toggleLayoutLock()
+                action()
+            }
+            .show()
+    }
+
+    private fun copyToDesktop(source: android.net.Uri) {
+        if (!started || layoutLocked) return
+        val selected = desktop?.name ?: return
+        val version = generation
+        worker.execute {
+            val result = runCatching { Programs(applicationContext).createDesktopLink(selected, source) }
+            runOnUiThread {
+                if (!started || version != generation) return@runOnUiThread
+                result.onSuccess {
+                    refreshDesktop()
+                    Toast.makeText(this, R.string.desktop_link_copied, Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, it.message ?: getString(R.string.desktop_copy_failed), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun showFolderProperties(item: WorkspaceItem) {
+        if (layoutLocked) {
+            requestUnlockForAction { showFolderProperties(item) }
+            return
+        }
+        val currentLayout = editor?.draftLayout() ?: layout
+        val root = when (item) {
+            WorkspaceItem.Programs -> currentLayout.programsRoot
+            is WorkspaceItem.FolderBrowser -> currentLayout.folderWidgets.firstOrNull { it.id == item.id }?.root
+            else -> null
+        } ?: return
+        val uri = when (item) {
+            WorkspaceItem.Programs -> currentLayout.folderUri
+            is WorkspaceItem.FolderBrowser -> currentLayout.folderWidgets.firstOrNull { it.id == item.id }?.uri
+            else -> null
+        }
+        val currentLocation = if (root == FolderWidgetRoot.CUSTOM) {
+            uri?.let(android.net.Uri::parse)?.lastPathSegment?.substringAfterLast(':')
+                ?.substringAfterLast('/')?.takeIf(String::isNotBlank) ?: getString(R.string.folder_widget)
+        } else folderRootLabel(root)
+        val options = arrayOf(
+            getString(R.string.folder_root_programs),
+            getString(R.string.folder_root_internal_storage),
+            getString(R.string.folder_root_virtual),
+            getString(R.string.folder_root_custom),
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.folder_properties)
+            .setMessage(getString(R.string.folder_current_location, currentLocation))
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> saveFolderWidgetRoot(item, FolderWidgetRoot.PROGRAMS, null)
+                    1 -> saveFolderWidgetRoot(item, FolderWidgetRoot.INTERNAL_STORAGE, null)
+                    2 -> saveFolderWidgetRoot(item, FolderWidgetRoot.VIRTUAL_ROOT, null)
+                    3 -> chooseFolderLocation(item)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun folderRootLabel(root: FolderWidgetRoot): String = when (root) {
+        FolderWidgetRoot.PROGRAMS -> getString(R.string.folder_root_programs)
+        FolderWidgetRoot.INTERNAL_STORAGE -> getString(R.string.folder_root_internal_storage)
+        FolderWidgetRoot.VIRTUAL_ROOT -> getString(R.string.folder_root_virtual)
+        FolderWidgetRoot.CUSTOM -> getString(R.string.folder_widget)
+    }
+
+    private fun chooseFolderLocation(item: WorkspaceItem?, addsWidget: Boolean = false) {
+        pendingFolderLocationItem = item
+        pendingFolderLocationAddsWidget = addsWidget
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            }
+            startActivityForResult(intent, FOLDER_TREE_REQUEST)
+        } catch (_: ActivityNotFoundException) {
+            pendingFolderLocationItem = null
+            pendingFolderLocationAddsWidget = false
+            Toast.makeText(this, R.string.folder_picker_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun acceptFolderTree(result: Intent) {
+        val uri = result.data ?: run {
+            pendingFolderLocationItem = null
+            pendingFolderLocationAddsWidget = false
+            return
+        }
+        val access = result.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        if (access and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) {
+            pendingFolderLocationItem = null
+            pendingFolderLocationAddsWidget = false
+            Toast.makeText(this, R.string.folder_permission_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching { contentResolver.takePersistableUriPermission(uri, access) }
+            .onSuccess {
+                val item = pendingFolderLocationItem
+                val addsWidget = pendingFolderLocationAddsWidget
+                pendingFolderLocationItem = null
+                pendingFolderLocationAddsWidget = false
+                if (addsWidget) addFolderBrowserWidget(FolderWidgetRoot.CUSTOM, uri.toString())
+                else item?.let { saveFolderWidgetRoot(it, FolderWidgetRoot.CUSTOM, uri.toString()) }
+            }
+            .onFailure {
+                pendingFolderLocationItem = null
+                pendingFolderLocationAddsWidget = false
+                Toast.makeText(this, R.string.folder_permission_failed, Toast.LENGTH_LONG).show()
+            }
+    }
+
+    private fun shareFolderLocation(uri: android.net.Uri) {
+        if (!uri.scheme.equals("content", ignoreCase = true)) return
+        val persisted = contentResolver.persistedUriPermissions.firstOrNull {
+            it.uri == uri && it.isReadPermission
+        } ?: error(getString(R.string.folder_permission_failed))
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION or
+            if (persisted.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
+        grantUriPermission(FOLDER_PACKAGE, uri, flags)
+    }
+
+    private fun saveFolderWidgetRoot(item: WorkspaceItem, root: FolderWidgetRoot, uri: String?) {
+        if (layoutLocked) {
+            Toast.makeText(this, R.string.layout_locked_notice, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val draft = editor
+        val base = draft?.draftLayout() ?: layout
+        val updated = when (item) {
+            WorkspaceItem.Programs -> base.copy(programsRoot = root, folderUri = uri)
+            is WorkspaceItem.FolderBrowser -> base.copy(folderWidgets = base.folderWidgets.map {
+                if (it.id == item.id) it.copy(root = root, uri = uri) else it
+            })
+            else -> return
+        }
+        saveWorkspace(updated, editingDraft = draft)
+    }
+
+    private fun addFolderBrowserWidget(root: FolderWidgetRoot, uri: String? = null) {
+        if (layoutLocked || !layoutLoaded || saving) {
+            Toast.makeText(this, R.string.layout_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val position = workspace.findSpace(2, 2, minSpan = 2)
+        if (position == null) {
+            Toast.makeText(this, R.string.widget_no_space, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val id = "folder-" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val widget = FolderBrowserWidget(id, root, uri, position)
+        saveWorkspace(layout.copy(folderWidgets = layout.folderWidgets + widget))
     }
 
     private fun requestUnlockForEdit(item: WorkspaceItem, label: String) {
@@ -1357,25 +1834,25 @@ class HomeActivity : Activity() {
             Toast.makeText(this, R.string.layout_unavailable, Toast.LENGTH_SHORT).show()
             return
         }
-        val columns = NumberPicker(this).apply {
-            minValue = WorkspaceGrid.MIN_COLUMNS
-            maxValue = WorkspaceGrid.MAX_COLUMNS
-            value = layout.grid.columns
+        val slotSize = NumberPicker(this).apply {
+            minValue = WorkspaceLayout.MIN_SLOT_DP
+            maxValue = WorkspaceLayout.MAX_SLOT_DP
+            value = layout.orientationSlotSizeDp ?: layout.slotSizeDp ?: defaultSlotSizeDp()
             wrapSelectorWheel = false
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
             contentDescription = getString(R.string.workspace_grid)
         }
         val form = FrameLayout(this).apply {
             setPadding(dp(18), dp(8), dp(18), 0)
-            addView(columns, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            addView(slotSize, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.workspace_grid)
             .setView(form)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.save_layout) { _, _ ->
-                if (columns.value != layout.grid.columns) {
-                    saveWorkspace(projectedLayout(columns.value))
+                if (slotSize.value != (layout.orientationSlotSizeDp ?: layout.slotSizeDp ?: defaultSlotSizeDp())) {
+                    saveWorkspace(projectedLayout(slotSize.value))
                 }
             }
             .show()
@@ -1390,6 +1867,7 @@ class HomeActivity : Activity() {
         val overlay = WorkspaceEditor(this, displayedLayout, item, label)
         overlay.setLabels(buildMap {
             desktop?.files.orEmpty().forEach { put(WorkspaceItem.Launcher(it.filename), it.label) }
+            displayedLayout.folderWidgets.forEach { put(it.item(), folderWidgetLabel(it)) }
         })
         overlay.onDraftChanged = { if (editor === overlay) refreshEditorControls() }
         editor = overlay
@@ -1445,11 +1923,6 @@ class HomeActivity : Activity() {
             return
         }
         val updated = draft.draftLayout()
-        if (!draft.isValid) {
-            Toast.makeText(this, R.string.desktop_layout_invalid, Toast.LENGTH_SHORT).show()
-            refreshEditorControls()
-            return
-        }
         if (updated == layout) {
             if (draft.originalItem == WorkspaceItem.Programs) openFromNotice = false
             closeEditor()
@@ -1488,11 +1961,13 @@ class HomeActivity : Activity() {
         cancelEditButton.isEnabled = canInteract
         removeButton.visibility = if (draft.item == null || draft.item is WorkspaceItem.Launcher) View.GONE else View.VISIBLE
         removeButton.isEnabled = canInteract && draft.item != null
+        editPropertiesButton.visibility = if (draft.item == WorkspaceItem.Programs ||
+            draft.item is WorkspaceItem.FolderBrowser) View.VISIBLE else View.GONE
+        editPropertiesButton.isEnabled = canInteract
         val selected = if (count == 0) draft.selectedLabel
             else getString(R.string.desktop_selection, draft.selectedLabel, draft.selectedIndex, count)
-        val state = getString(if (draft.isValid) R.string.desktop_layout_valid else R.string.desktop_layout_invalid)
-        editStatus.text = "$selected\n$state"
-        saveButton.isEnabled = canInteract && draft.isValid
+        editStatus.text = selected
+        saveButton.isEnabled = canInteract
         saveButton.setText(if (saving) R.string.saving_layout else R.string.save_layout)
     }
 
@@ -1591,10 +2066,17 @@ class HomeActivity : Activity() {
             return
         }
         val builtIns = buildList {
-            if (layout.programs == null) add(ApplicationWidgets.BuiltIn(getString(R.string.programs)) {
-                val position = workspace.findSpace(1, 1, minSpan = 2)
-                if (position != null) saveWorkspace(layout.copy(programs = position))
-                else Toast.makeText(this@HomeActivity, R.string.widget_no_space, Toast.LENGTH_SHORT).show()
+            add(ApplicationWidgets.BuiltIn(getString(R.string.folder_root_programs)) {
+                addFolderBrowserWidget(FolderWidgetRoot.PROGRAMS)
+            })
+            add(ApplicationWidgets.BuiltIn(getString(R.string.folder_root_internal_storage)) {
+                addFolderBrowserWidget(FolderWidgetRoot.INTERNAL_STORAGE)
+            })
+            add(ApplicationWidgets.BuiltIn(getString(R.string.folder_root_virtual)) {
+                addFolderBrowserWidget(FolderWidgetRoot.VIRTUAL_ROOT)
+            })
+            add(ApplicationWidgets.BuiltIn(getString(R.string.folder_root_custom)) {
+                chooseFolderLocation(item = null, addsWidget = true)
             })
             if (layout.clockPlacement == null) add(ApplicationWidgets.BuiltIn(getString(R.string.clock_widget)) {
                 val desired = WorkspacePlacement(layout.grid.columns - 3, 0, 3, 1)
@@ -1616,12 +2098,15 @@ class HomeActivity : Activity() {
             pendingHostedWidget = widget
             return
         }
-        if (layout.hosted.size >= WorkspaceLayout.MAX_HOSTED || !workspace.canPlace(widget.placement)) {
+        if (layout.hosted.size >= WorkspaceLayout.MAX_HOSTED) {
             applicationWidgets.release(widget.binding.id)
             Toast.makeText(this, R.string.widget_no_space, Toast.LENGTH_SHORT).show()
             return
         }
-        saveWorkspace(layout.copy(hosted = layout.hosted + widget), newWidgetId = widget.binding.id)
+        val fitted = widget.copy(
+            placement = widget.placement.fitToGrid(layout.grid),
+        )
+        saveWorkspace(layout.copy(hosted = layout.hosted + fitted), newWidgetId = widget.binding.id)
     }
 
     private fun saveClockBinding(binding: WidgetBinding) {
@@ -1634,13 +2119,16 @@ class HomeActivity : Activity() {
         newClockId: Int? = null,
         newWidgetId: Int? = null,
         editingDraft: WorkspaceEditor? = null,
+        persistProjection: Boolean = false,
+        onFinished: (() -> Unit)? = null,
     ) {
         val selected = desktop?.name
-        if (layoutLocked && editingDraft == null) {
+        if (layoutLocked && editingDraft == null && !persistProjection) {
             newClockId?.let(clock::release)
             newWidgetId?.let(applicationWidgets::release)
             Toast.makeText(this, R.string.layout_locked_notice, Toast.LENGTH_SHORT).show()
             workspace.setWorkspace(displayedLayout)
+            onFinished?.invoke()
             return
         }
         if (!layoutLoaded || selected == null || saving || loadingWorkspace) {
@@ -1648,18 +2136,18 @@ class HomeActivity : Activity() {
             newWidgetId?.let(applicationWidgets::release)
             Toast.makeText(this, R.string.layout_unavailable, Toast.LENGTH_SHORT).show()
             workspace.setWorkspace(displayedLayout)
+            onFinished?.invoke()
             return
         }
-        if (!update.isValid()) {
-            newClockId?.let(clock::release)
-            newWidgetId?.let(applicationWidgets::release)
-            Toast.makeText(this, R.string.desktop_layout_invalid, Toast.LENGTH_SHORT).show()
-            if (editingDraft != null) refreshEditorControls()
+        val orientation = workspaceOrientation()
+        val correctedUpdate = update.correctedToGrid()
+        val committedUpdate = correctedUpdate.withArrangement(orientation, correctedUpdate.arrangement())
+        if (committedUpdate == layout && storedLayout.arrangements[orientation] == committedUpdate.arrangement()) {
+            onFinished?.invoke()
             return
         }
-        if (update == layout) return
         val before = savedLayout
-        val raw = update.encode()
+        val raw = committedUpdate.encode()
         saving = true
         editingDraft?.let { showEditorSaving(it, true) }
         worker.execute {
@@ -1667,13 +2155,13 @@ class HomeActivity : Activity() {
             runOnUiThread {
                 saving = false
                 editingDraft?.let { showEditorSaving(it, false) }
-                result.onSuccess {
+                result.onSuccess { saved ->
                     val oldClockId = layout.clock?.id
-                    if (oldClockId != null && oldClockId != update.clock?.id) clock.release(oldClockId)
-                    val removed = layout.hosted.map { it.binding.id }.toSet() - update.hosted.map { it.binding.id }.toSet()
+                    if (oldClockId != null && oldClockId != committedUpdate.clock?.id) clock.release(oldClockId)
+                    val removed = layout.hosted.map { it.binding.id }.toSet() - committedUpdate.hosted.map { it.binding.id }.toSet()
                     removed.forEach(applicationWidgets::release)
-                    savedLayout = raw
-                    storedLayout = update
+                    savedLayout = saved
+                    storedLayout = WorkspaceLayout.decode(saved)
                     layout = projectedLayout()
                     if (editingDraft != null) {
                         if (editingDraft.originalItem == WorkspaceItem.Programs) openFromNotice = false
@@ -1690,6 +2178,7 @@ class HomeActivity : Activity() {
                         if (desktopRefreshPending) loadWorkspace()
                     } else workspace.setWorkspace(layout)
                 }
+                onFinished?.invoke()
             }
         }
     }
@@ -1729,6 +2218,9 @@ class HomeActivity : Activity() {
         private const val MARGIN_SLIDER_MIN_DP = -20
         private const val MARGIN_SLIDER_MAX_DP = 20
         private const val WORKSPACE_EDIT_ACTION = "workspace_edit"
+        private const val COPY_TO_DESKTOP_ACTION = "copy_to_desktop"
+        private const val FOLDER_TREE_REQUEST = 73
+        private const val FOLDER_PACKAGE = "com.infinifolder"
         private const val DOCK_CONFIGURATION_ACTION = "dock_configure"
         private const val DOCK_REMOVE_ACTION = "remove_dock_entry"
         private const val DOCK_MOVE_EARLIER_ACTION = "dock_move_earlier"
@@ -1742,6 +2234,6 @@ class HomeActivity : Activity() {
         private const val CALLBACK_VERSION = 1
         private const val CALLBACK_DRAG = IBinder.FIRST_CALL_TRANSACTION
         private const val CALLBACK_REFRESH = IBinder.FIRST_CALL_TRANSACTION + 1
-        const val ACTION_OPEN_PINNED_SHORTCUT = "com.infinilaunch.action.OPEN_PINNED_SHORTCUT"
+        private const val CALLBACK_ADD_TO_HOME = IBinder.FIRST_CALL_TRANSACTION + 2
     }
 }

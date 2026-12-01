@@ -15,9 +15,15 @@ its settings. Files, folders, and shortcuts directly inside a workspace
 start in free one-cell positions. Folder resolves each tile's icon and label
 with the same resource icon resolver used in its file browser. Icons and labels
 scale to the cell. A loaded icon stays visible while Home checks it for updates.
+While Home is visible, it watches the active workspace directory and refreshes
+desktop items as files are added, changed, moved, or removed. A fresh listing
+removes entries that no longer exist. Pressing Home again also rescans installed
+applications and searches for higher-authority
+icon sources while retaining the current icon until a better source is found.
 Hold an item to show the grid, then
 move your finger to drag the icon. Dropping it in a free cell snaps the
-icon to that position. Existing links move between the Programs tree, dock,
+icon to that position. A link dragged from InfiniFolder into the workspace
+uses the same half-cell placement increments as the launcher editor. While a file is dragged from an embedded or floating Folder window over the desktop, the full grid and dashed half-cell guides appear with the current drop slot highlighted. Existing links move between the Programs tree, dock,
 and desktop when dragged through Home, including drops onto desktop folders or
 embedded Folder widgets. Dropping an ordinary file or folder onto the dock
 creates a dock `.iflink` and leaves the original where it is. Discovery counts app links anywhere
@@ -48,44 +54,75 @@ InfiniFolder lists desktop workspaces and their direct folders in its destinatio
 ## Current workspace
 
 Home is transparent over the system wallpaper. The default workspace shows
-the **Programs** widget at the lower right and the **Clock** at the top right
+the **Folder** widget at the lower right and the **Clock** at the top right
 of the workspace grid. The grid fills the available widget area inside
 Android's visible system bars, above the dock. Long-press anywhere on a
 widget and release to enter desktop reorganization, which shows frozen previews
 of every widget and launcher. Tap an item or use the previous/next controls to
 select it, then drag its preview to move it. Dragging moves the item above
 overlapping items. **Raise** and **Lower** change the selected item's layer by
-one step. Widget edge handles resize horizontally or vertically. Light dashed
+one step. Item edge handles resize horizontally or vertically. During a move,
+a highlighted box marks the snapped landing bounds. A breathing 3 dp line at
+the left or right and top or bottom edge shows the active anchoring sides;
+bumping an item into an edge switches that axis to anchor there. Light dashed
 lines mark half-cell positions, and dragging snaps item positions to those
-half-cell marks. **Margins** opens horizontal and vertical sliders
-for the selected item, including launchers. They range from −20 to 20 dp and
-update the editor preview live.
-Zero is flush, positive values inset the item, and negative values extend it.
-Margins default to zero; press **Save** to apply changes. InfiniLaunch also removes Android's
-default widget-host padding, so widgets can reach their slot edges at zero
-margin. Overlapping items are saved with their stacking order: the top item
-draws above the others and receives touch interaction. Use the previous/next
-controls to select items, including a fully covered item. Out-of-grid placements
-remain highlighted. **Save** commits the complete
-arrangement through InfiniFolder in one step. The
-editor keeps the draft visible during the save and allows a retry if saving
-fails. **Remove widget** removes the selected widget from the draft, and **Save**
-commits that removal with the other changes. **Cancel** or Back discards the
-entire draft. The dock keeps its separate configuration.
+half-cell marks. Desktop icon drags show the same landing box and edge guides
+while the icon follows the pointer. The slot guide leaves the embedded Folder
+surface and Dock area clear while an item moves over them. **Margins** opens horizontal and vertical
+sliders for the selected item, including launchers. They range from −20 to 20 dp and
+update the editor preview live. Zero is flush, positive values inset the item,
+and negative values extend it. Margins default to zero. The Folder widget’s **Properties** menu chooses its
+directory. The original Programs widget defaults to the Programs root. Folder
+browser widget presets can show Programs, Internal storage, Virtual root, or a
+custom SAF directory. Each widget's descriptor entry stores
+its root and custom URI with its placement and size; portrait and landscape
+arrangements remain in the same workspace descriptor. Long-pressing an item in the embedded folder
+view offers **Copy to desktop**, which creates a link and leaves the source in place. Dragging keeps its existing move behavior. Press **Save** to
+apply layout edits. InfiniLaunch also removes Android's default widget-host padding, so
+widgets can reach their slot edges at zero margin. Overlapping items are saved
+with their stacking order: the top item draws above the others and receives
+touch interaction. Use the previous/next controls to select items, including a
+fully covered item. **Save** commits the complete arrangement through
+InfiniFolder in one step. The editor keeps the draft visible during the save and
+allows a retry if saving fails. **Remove widget** removes the selected widget
+from the draft, and **Save** commits that removal with the other changes.
+**Cancel** or Back discards the entire draft. The dock keeps its separate
+configuration. Workspace and Dock item long-press menus include **Change icon**
+when the layout is unlocked; Dock actions ask to unlock first when needed.
+Workspace widget and launcher bounds are fitted to the active grid when saved,
+so an edge overshoot does not block the edit.
 
 Long-press empty wallpaper for **Home options**. **Lock layout** prevents
-InfiniLaunch from entering edit mode, changing the grid, adding widgets, or
+InfiniLaunch from entering edit mode, changing slot size, adding widgets, or
 dragging desktop items. The setting applies across workspaces. A locked item's
 long-press asks before unlocking and entering edit mode. Normal taps and
-launches continue to work. **Grid columns** lets you
-choose 3 through 12 columns, with six by default. InfiniLaunch uses square
-slots only to count rows: columns times available height divided by available
-width, rounded down. For example, an area 2.3 times as high as it is wide gets
-13 rows with six columns. After counting, slots stretch across the full
-workspace width and height, sharing their edges with the editor grid. A small
-area can compact widgets and use extra rows to keep every widget available.
-Saved layouts are projected into the current grid as the window size changes.
-A placement edit saves the current grid as its reference.
+launches continue to work. **Slot width (dp)** sets the preferred width of a
+square slot. Its global default is 64 dp, so a 384 dp usable width gives six
+columns on phones and wider tablets fit more. Both column and row counts round
+up from the square-slot guide, then the cells stretch across the full usable
+width and height. This keeps the cells close to square in either orientation.
+Pinch with two fingers on the main workspace to change the slot width: the
+full grid and dashed half-cell guides appear while items reposition and resize
+live. Releasing saves that DP guide for
+the current orientation. Portrait and landscape keep separate values; a new
+orientation starts with the 64 dp default or the saved base value. Each
+orientation stores its guide, grid, and item bounds in the same `.desktop.json`.
+On first rotation, InfiniLaunch projects each item to a similar relative
+position and resizes it to fit the new grid; later edits remain independent for
+that orientation. Items stay on the grid, and overlaps retain
+their stacking order. Saved positions that fall outside the current grid are
+clamped to the nearest edge in memory, and oversized widgets shrink to fit.
+This recovery does not rewrite the descriptor unless the user saves an edit. A
+small area can compact widgets to keep their minimum sizes visible.
+
+Placement numbers in `.desktop.json` use slot units. Positive positions count
+from the left or top; negative positions count back from the right or bottom.
+Fractional parts are fractions of a slot, and the editor moves and resizes items
+in half-slot increments. Width and height are at least half a slot and are
+clamped to the active grid. For example, column `0`, row `-1`, width `1`, and
+height `1` spans the full width of the bottom slot row. In a six-column,
+ten-row grid, column `3`, row `5`, width `3`, and height `5` fills the
+bottom-right quadrant.
 
 The top-right **Clock** slot uses Android's widget host for a compatible system
 Clock widget. If Android requires binding consent, the slot displays the
@@ -98,9 +135,10 @@ Phone, Browser, Email, Messages, and Camera where available. Settings and
 InfiniFolder can fill missing roles. Link filenames are numbered in dock order;
 the visible label and icon come from each link's metadata. Long-press a dock
 item to open dock settings. The dialog controls dock height, background color and opacity, plus border color, opacity and width. **Apply** saves and refreshes the dock while leaving settings open;
-**Save** applies and closes it. The dialog shows how many square icons fit at
-the current height before horizontal scrolling. Capacity is calculated from
-the available width and updates as the height or screen size changes. It also lets you move the selected
+**Save** applies and closes it. The dialog shows how many slots fit before horizontal scrolling. Slot width is
+a DP guide stored in the dock descriptor, and capacity updates with the usable
+screen width. Its default is 72 dp, slightly wider than the 64 dp workspace
+slots. It also lets you move the selected
 item earlier or later, or remove it. Removal moves it to
 `infini/launch/removed-dock/` for recovery. Dragging between the dock
 and a desktop workspace always moves the existing item without a copy/move
@@ -112,8 +150,9 @@ the badge clears when it leaves the dock. InfiniFolder's normal Pin board
 remains a separate interface with the same animated insertion feedback. About
 four or five slots fit at normal phone widths, wider views fit more, and extra
 items scroll left to right.
-Desktop app links and pinned Android shortcuts launch directly from Home.
-Other dock entries are resolved by Folder and passed to the visible Home
+Desktop app links launch the package entry point from their direct
+`apps://package/<package>` target. A link to an app that is no longer installed
+is shown at 50% alpha and remains available to open the installer prompt. Other dock entries are resolved by Folder and passed to the visible Home
 activity to open them. Drag and transfer completion callbacks use the documented
 `com.infiniforge.launch.HomeCallbacks` Binder protocol, independent of either
 app's class loader.
@@ -122,17 +161,17 @@ app's class loader.
 
 When InfiniLaunch is the default Home, a valid Android shortcut pin request
 uses the publisher's icon and label and places a real `.iflink` in the
-current workspace. The pin handler runs without a window or a second prompt. A tap opens the publisher's
-actual shortcut, including its deep link or action. Opening a pinned shortcut
-link from InfiniFolder returns to InfiniLaunch, which checks that the matching
-link still exists under the desktop or dock before invoking Android's shortcut
-host API. Use **Remove** in the shortcut’s desktop menu to move the link out of
-the workspace. Earlier dock shortcut files can be opened from the dock.
+current workspace. The link stores the publisher package's authoritative
+`apps://package/<package>` target and opens that app's entry point. Android
+hides the publisher shortcut's intent from launcher apps, so the deep shortcut
+is not stored as a link target. The pin handler runs without a window or a
+second prompt. Use **Remove** in the desktop menu to move the link out of the
+workspace. Earlier dock links can be opened from the dock.
 [Android pin request contract](https://developer.android.com/reference/android/content/pm/LauncherApps.PinItemRequest)
 
 ### Embedded backgrounds
 
-The embedded Programs view uses a 20% tint over the wallpaper by default and a
+The embedded Folder view uses a 20% tint over the wallpaper by default and a
 pale-blue 1 dp border at 50% opacity. The dock defaults to a Plum tint at 30%
 opacity, 100 dp height, and the same 50% border. Long-press the dock to change
 its appearance. InfiniFolder's **Floating and embedded defaults** setting
@@ -146,13 +185,12 @@ controls the dock band from 56 to 200 dp and defaults to 100. `backgroundColor`
 accepts Android color values (omit it to use the wallpaper theme), and
 `backgroundAlpha` ranges from `0` for a clear tint to `1` for opaque. The file
 also supports `borderColor`, `borderAlpha`, and `borderWidthDp` (0 through 8 dp).
-`visibleIcons="auto"`
-calculates square icon capacity from the available width
-and dock height; additional entries scroll horizontally. Text, icons, and touch targets
-remain fully visible.
+`slotWidthDp` is the slot-width guide (32–192 dp; defaults to 72 dp), and
+capacity is derived from the available width. Extra entries scroll
+horizontally. The descriptor stores a DP value rather than an icon count.
 
 ```xml
-<folder version="1" layout="horizontal" visibleIcons="auto" dockHeightDp="100" backgroundColor="#FF42243D" backgroundAlpha="0.30" borderColor="#FFBAD8E4" borderAlpha="0.50" borderWidthDp="1" animateMoves="true"/>
+<folder version="1" layout="horizontal" slotWidthDp="72" dockHeightDp="100" backgroundColor="#FF42243D" backgroundAlpha="0.30" borderColor="#FFBAD8E4" borderAlpha="0.50" borderWidthDp="1" animateMoves="true"/>
 ```
 
 For the regular embedded browser, use `layout="vertical"` or omit the
@@ -165,16 +203,17 @@ experience. Offer the Home role through Android's consent flow and give the
 user a way to return to Android's Home settings. Programs opens the embedded
 InfiniFolder browser at the shared Programs root. The widget lists items
 alphabetically by their visible names, including app shortcut labels.
-Resource links use Folder's
-public opening workflow. Android's shortcut APIs handle Android-provided
-shortcuts when the launcher has host permission.
+Resource links use Folder's public opening workflow. Android's launcher shortcut
+host API supplies the publisher-provided icon during the pin request; the saved
+link points directly to the app package URI.
 
 Future work includes user-defined workspace ordering and placing additional
 item types on their grids. The host stores item identities, bounds, and
 references in each workspace's settings. Store a widget binding ID with its
 provider identity. Store a browser panel's configured root as an authoritative
-Folder URI. Store pinned links by durable reference. For a pinned Programs app,
-use its package target to look up its current entry in Programs after a move.
+Folder URI. Pinned Android shortcut requests are stored as `.iflink` files with
+the direct `apps://package/<package>` URI; the package URI remains the launch
+target if the link moves.
 Empty layout state can show Programs as a starting action once Folder is
 available.
 

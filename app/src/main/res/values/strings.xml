@@ -1,6 +1,27 @@
 <resources>
     <string name="app_name">InfiniLaunch</string>
     <string name="programs">Programs</string>
+    <string name="folder_widget">Folder</string>
+    <string name="folder_root_programs">Programs</string>
+    <string name="folder_root_internal_storage">Internal storage</string>
+    <string name="folder_root_virtual">Virtual root</string>
+    <string name="folder_root_custom">Browse for location…</string>
+    <string name="folder_current_location">Current location: %1$s</string>
+    <string name="folder_location_picker_title">Choose a folder location</string>
+    <string name="folder_internal_storage_unavailable">Internal storage is unavailable in InfiniFolder.</string>
+    <string name="folder_location_unavailable">This folder location is unavailable.</string>
+    <string name="opening_folder">Opening folder…</string>
+    <string name="folder_properties">Folder properties</string>
+    <string name="folder_properties_button">Properties</string>
+    <string name="folder_location_desktop">Using this desktop’s folder.</string>
+    <string name="folder_location_custom">Using: %1$s</string>
+    <string name="use_desktop_folder">Use desktop folder</string>
+    <string name="choose_folder">Choose folder…</string>
+    <string name="copy_to_desktop">Copy to desktop</string>
+    <string name="desktop_link_copied">Link copied to desktop.</string>
+    <string name="desktop_copy_failed">Could not copy this item to desktop.</string>
+    <string name="folder_picker_unavailable">Folder picker unavailable.</string>
+    <string name="folder_permission_failed">Could not keep access to that folder.</string>
     <string name="home_settings">Home settings</string>
     <string name="retry">Retry</string>
     <string name="enable_install_notices">Enable install notices</string>
@@ -22,6 +43,8 @@
     <string name="layout_locked_drag">Unlock the layout before moving desktop items.</string>
     <string name="layout_unavailable">Workspace layout is unavailable.</string>
     <string name="dock">Dock</string>
+    <string name="change_icon">Change icon</string>
+    <string name="dock_settings">Dock settings…</string>
     <string name="dock_unavailable">Dock is unavailable. Tap to retry.</string>
     <string name="remove_from_dock">Remove from dock</string>
     <string name="move_dock_item_earlier">Move earlier</string>
@@ -29,6 +52,10 @@
     <string name="add_system_clock">Add the system Clock widget</string>
     <string name="clock_unavailable">No system Clock widget is available.</string>
     <string name="open_failed">Could not open the selected item.</string>
+    <string name="program_missing_title">%1$s is not installed</string>
+    <string name="program_missing_message">Look for it in Google Play or another installed app store?</string>
+    <string name="find_program">Find app</string>
+    <string name="find_program_chooser">Find %1$s with</string>
     <string name="pin_home_required">Set InfiniLaunch as the default Home app to open pinned shortcuts.</string>
     <string name="pin_shortcut_done">Shortcut added to the desktop.</string>
     <string name="pin_shortcut_failed">Could not pin the shortcut.</string>
@@ -39,7 +66,7 @@
     <string name="remove_widget">Remove widget</string>
     <string name="add_widget">Add widget</string>
     <string name="widget_chooser_back">Apps</string>
-    <string name="workspace_grid">Grid columns</string>
+    <string name="workspace_grid">Slot width (dp)</string>
     <string name="saving_layout">Saving…</string>
     <string name="desktop_reorganization_hint">Tap an item to select it. Drag to move it above overlapping items, or resize widgets with edge handles. Use the layer buttons to raise or lower an item. Dashed guides mark half-cell positions; margins can be adjusted separately by axis.</string>
     <string name="lower_desktop_layer">Lower layer</string>
@@ -48,8 +75,6 @@
     <string name="next_desktop_item">Select next desktop item</string>
     <string name="desktop_selection">%1$s (%2$d/%3$d)</string>
     <string name="no_desktop_items">No desktop items</string>
-    <string name="desktop_layout_valid">Ready to save</string>
-    <string name="desktop_layout_invalid">Items exceed the workspace grid</string>
     <string name="desktop_item_margins_button">Margins</string>
     <string name="desktop_item_margins_title">Item margins (dp)</string>
     <string name="horizontal_margin_dp">Horizontal: %1$d dp</string>

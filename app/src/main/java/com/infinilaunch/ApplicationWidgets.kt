@@ -38,10 +38,15 @@ internal class ApplicationWidgets(
 
     fun restore(state: Bundle?) {
         session.restore(state)
-        val position = state?.getIntArray("applicationWidgetPosition")
+        val position = state?.get("applicationWidgetPosition") as? DoubleArray
+        val legacyPosition = state?.get("applicationWidgetPosition") as? IntArray
         if (position?.size == 4) {
             pendingPlacement = runCatching {
                 WorkspacePlacement(position[0], position[1], position[2], position[3])
+            }.getOrNull()
+        } else if (legacyPosition?.size == 4) {
+            pendingPlacement = runCatching {
+                WorkspacePlacement(legacyPosition[0], legacyPosition[1], legacyPosition[2], legacyPosition[3])
             }.getOrNull()
         }
     }
@@ -49,7 +54,7 @@ internal class ApplicationWidgets(
     fun save(state: Bundle) {
         session.save(state)
         pendingPlacement?.let {
-            state.putIntArray("applicationWidgetPosition", intArrayOf(it.column, it.row, it.width, it.height))
+            state.putDoubleArray("applicationWidgetPosition", doubleArrayOf(it.column, it.row, it.width, it.height))
         }
     }
 

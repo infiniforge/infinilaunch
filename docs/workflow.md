@@ -29,10 +29,11 @@ InfiniLaunch and verify that the link stays in its new location.
 
 ## 2. Workspace layout and widget hosting
 
-The transparent workspace, configurable grid, combined desktop reorganization
-editor, shared dock, system Clock, app-grouped widget chooser, and pinned
-shortcut flow are implemented. The editor can select and reposition any widget
-or launcher, allows temporary overlap, and saves only a fully valid arrangement.
+The transparent workspace, DP-guided grid, per-orientation arrangements,
+combined desktop reorganization editor, shared dock, system Clock, app-grouped
+widget chooser, and pinned shortcut flow are implemented. The editor can select
+and reposition any widget or launcher, allows overlap, and saves all placements
+that fit the active grid.
 Named desktop workspaces, directory launchers, and cyclic swipes are
 implemented. The remaining workspace steps cover configurable roots for
 additional browser instances and future transition rendering.
@@ -85,7 +86,7 @@ These checks define release evidence. They are pending.
   Android release and a current release. Open from its icon, select it as Home,
   launch an app, return with Home, and switch back to another Home app.
 - **Real Programs tree:** Seed visible packages into category directories. Open
-  a generated link in both InfiniFolder and the embedded Programs view. Check a
+  a generated link in both InfiniFolder and the embedded Folder view. Check a
   package without a launch activity. Rename, move, and duplicate links, including a
   move into a nested custom category. Add ordinary files and directory links.
   Inspect the actual tree after another pass. Verify that removing the last
@@ -105,20 +106,29 @@ These checks define release evidence. They are pending.
   resume after recovery.
 - **Workspaces and widgets:** Exercise binding and cancellation, provider
   configuration, removal, role changes, restart, and rotation. Check that the
-  near-square grid fills the usable area in both orientations, leaving the
-  system bars and dock clear. Check that moves and resizes survive reopening
-  Home and that a failed save keeps the draft visible. Check frozen previews
+  64 dp default slot width stays constant across phone and tablet; a 384 dp
+  usable width produces six columns. Pinch on the main workspace and confirm
+  the grid appears while icons and widgets reposition and resize live. Verify
+  that releasing stores the new DP guide for that orientation only, preserving
+  the other orientation's value. Column and row counts round up from the
+  square-slot guide and recalculate for each orientation. Verify both axes fill
+  the area above the dock and below system bars. Move an item beyond the edge in
+  one orientation, rotate, and confirm it is projected onto the other grid with
+  a similar relative position and resized bounds. Confirm both arrangements
+  persist together in the same `.desktop.json`. Check that orientation-specific
+  moves and resizes survive reopening Home and that a failed save keeps the
+  draft visible. Check frozen previews
   for an Android widget and Programs, including the selected preview's tint. Check the Programs and dock tint
   with Android window blur enabled and disabled. Test
   multiple browser panels, locked roots, scrolling, Back, surface recreation,
   and Folder process loss. Create two workspace directories, copy a file and
   a shortcut, move their desktop launchers, and swipe through both directions.
-  Pin an Android shortcut and verify its file is in the active workspace.
+  Pin an Android shortcut and verify its `.iflink` stores the direct package URI and opens the app entry point.
   Test Browse, New folder, a stationary hold, a drag to a free cell, and
   moving and copying a file and a directory into a desktop folder.
   In desktop reorganization, overlap a widget and launcher, use selection
-  controls to reach both items, and confirm Save remains disabled until all
-  overlaps are cleared. Verify Cancel discards the complete draft and Save
+  controls to reach both items, then save and reopen to confirm overlaps and
+  layer order are preserved. Verify Cancel discards the complete draft and Save
   restores the full arrangement after reopening Home.
 - **Wallpaper:** Cover a static image, a native animated drawable, a Canvas
   frame animation, and IFF palette cycling. Verify animation timing, restart,

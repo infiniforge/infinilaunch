@@ -26,10 +26,11 @@ rules for initial setup, repairs, and interrupted passes.
 ## Home, widgets, and wallpaper
 
 Home shows Android's current wallpaper behind named workspaces, with a
-system Clock slot at the top right and the embedded Programs widget at the
+system Clock slot at the top right and the embedded Folder widget at the
 lower right by default. The bottom dock scrolls through files in
-`infini/launch/dock`, including Android pinned shortcuts. Long-press empty
-space for application widgets. Workspace edits are saved through InfiniFolder.
+`infini/launch/dock`, including app links created from Android shortcut pin
+requests. Those links point directly to `apps://package/<package>` and open the
+app entry point. Long-press empty space for application widgets. Workspace edits are saved through InfiniFolder.
 Each directory in `infini/launch/desktop` is a workspace and its files appear as
 launchers. Swipes cycle through the workspaces. Configurable browser roots and
 libinfinicanvas live wallpaper are planned. See [Home and wallpaper](home.md).

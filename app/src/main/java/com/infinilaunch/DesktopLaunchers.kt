@@ -18,8 +18,9 @@ internal class DesktopLaunchers(
     private val open: (String) -> Unit,
     private val menu: (Programs.DesktopEntry) -> Unit,
     private val lockedLongPress: (Programs.DesktopEntry) -> Unit,
-    private val drop: (Programs.DesktopEntry, Float, Float) -> Boolean,
-    private val loadAppearance: (String, Programs.DesktopEntry, Int, (Programs.DesktopAppearance?) -> Unit) -> Unit,
+    private val drop: (Programs.DesktopEntry, WorkspaceView.DesktopMoveDrop) -> Boolean,
+    private val loadAppearance: (String, Programs.DesktopEntry, Int, Boolean,
+        (Programs.DesktopAppearance?) -> Unit) -> Unit,
 ) {
     private data class Tile(
         val source: Programs.DesktopEntry,
@@ -37,15 +38,21 @@ internal class DesktopLaunchers(
     private val requested = mutableSetOf<Programs.DesktopEntry>()
     private val refreshNeeded = mutableSetOf<Programs.DesktopEntry>()
     private val attempts = mutableMapOf<Programs.DesktopEntry, Int>()
+    private val higherAuthoritySearch = mutableSetOf<String>()
     private var workspaceName: String? = null
     private var workspaceGeneration = 0
     private var currentEntries: List<Programs.DesktopEntry> = emptyList()
+    private var searchHigherAuthorityNextListing = false
 
-    fun invalidateAppearances() {
+    fun invalidateAppearances(searchHigherAuthority: Boolean = false) {
         workspaceGeneration++
         requested.clear()
         attempts.clear()
         refreshNeeded.addAll(currentEntries)
+        if (searchHigherAuthority) {
+            if (currentEntries.isEmpty()) searchHigherAuthorityNextListing = true
+            else higherAuthoritySearch.addAll(currentEntries.map { it.filename })
+        }
     }
 
     fun show(name: String, entries: List<Programs.DesktopEntry>) {
@@ -55,8 +62,14 @@ internal class DesktopLaunchers(
             requested.clear()
             refreshNeeded.clear()
             attempts.clear()
+            if (!searchHigherAuthorityNextListing) higherAuthoritySearch.clear()
+        }
+        if (searchHigherAuthorityNextListing) {
+            higherAuthoritySearch.addAll(entries.map { it.filename })
+            searchHigherAuthorityNextListing = false
         }
         currentEntries = entries
+        higherAuthoritySearch.retainAll(entries.map { it.filename }.toSet())
         entries.forEach { source ->
             val key = EntryKey(name, source.filename)
             if (appearances.get(key)?.source?.let { it != source } == true) appearances.remove(key)
@@ -86,6 +99,7 @@ internal class DesktopLaunchers(
                 context, workspace, displayed, { content(displayed, appearance) },
                 { open(source.filename) }, { menu(displayed) }, { lockedLongPress(displayed) }, drop,
             )
+            view.alpha = if (source.missingProgram) 0.5f else 1f
             view.addView(content(displayed, appearance), FrameLayout.LayoutParams(-1, -1))
             tiles[item] = Tile(source, appearance, view)
             workspace.putWidget(item, view)
@@ -99,12 +113,14 @@ internal class DesktopLaunchers(
         val requestedWorkspace = requireNotNull(workspaceName)
         val attempt = (attempts[source] ?: 0) + 1
         attempts[source] = attempt
-        loadAppearance(requestedWorkspace, source, dp(48)) { appearance ->
+        val searchForHigherAuthority = source.filename in higherAuthoritySearch
+        loadAppearance(requestedWorkspace, source, dp(48), searchForHigherAuthority) { appearance ->
             if (generation != workspaceGeneration || source !in currentEntries) return@loadAppearance
             if (appearance != null) {
                 appearances.put(EntryKey(requestedWorkspace, source.filename), CachedAppearance(source, appearance))
                 refreshNeeded.remove(source)
                 attempts.remove(source)
+                higherAuthoritySearch.remove(source.filename)
             } else if (attempt < MAX_APPEARANCE_ATTEMPTS) {
                 workspace.postDelayed({
                     if (generation == workspaceGeneration && source in currentEntries) {
@@ -114,6 +130,7 @@ internal class DesktopLaunchers(
                 }, APPEARANCE_RETRY_DELAY_MS)
             } else {
                 refreshNeeded.remove(source)
+                higherAuthoritySearch.remove(source.filename)
             }
             show(requireNotNull(workspaceName), currentEntries)
         }

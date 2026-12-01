@@ -79,11 +79,16 @@ class LaunchApplication : Application() {
             val result = runCatching {
                 if (!request.isValid || !launcher.hasShortcutHostPermission()) return@execute
                 val shortcut = request.shortcutInfo?.takeIf { it.userHandle == Process.myUserHandle() } ?: return@execute
+                val packageName = shortcut.getPackage()
+                val packageLabel = runCatching {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+                }.getOrNull()
                 val label = shortcut.shortLabel?.toString()?.take(200)?.takeUnless(String::isBlank)
-                    ?: shortcut.id.take(200)
+                    ?: packageLabel?.take(200)?.takeUnless(String::isBlank)
+                    ?: packageName.take(200)
                 val programs = Programs(this)
                 val icon = shortcutIcon(launcher, shortcut, densityDpi)
-                val pin = programs.pinShortcut(shortcut.getPackage(), shortcut.id, label, icon)
+                val pin = programs.pinShortcut(packageName, label, icon)
                 var accepted = false
                 try {
                     accepted = request.accept()

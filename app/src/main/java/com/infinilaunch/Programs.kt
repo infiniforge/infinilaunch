@@ -10,12 +10,15 @@ import android.os.Bundle
 import android.os.IBinder
 import io.github.gretchycat.infiniselect.FileSelectionContract
 import io.github.gretchycat.infiniselect.FolderStorage
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /** Client for InfiniFolder's app-specific Programs provider contract. */
 internal class Programs(private val context: Context) {
     data class Directory(val uri: Uri, val category: String?)
     data class DockSettings(
         val heightDp: Int,
+        val slotWidthDp: Int,
         val backgroundAlpha: Int,
         val backgroundColor: String?,
         val borderAlpha: Int,
@@ -25,11 +28,13 @@ internal class Programs(private val context: Context) {
     data class Dock(val uri: Uri, val configXml: String?, val settings: DockSettings, val supportsSettings: Boolean)
     data class Notice(val id: String, val labels: List<String>, val folders: List<String>, val category: String?)
     data class DesktopEntry(val filename: String, val label: String, val mime: String,
-        val packageName: String?, val shortcutId: String?, val folder: Boolean, val isLink: Boolean = false)
+        val packageName: String?, val folder: Boolean, val isLink: Boolean = false,
+        val missingProgram: Boolean = false)
     data class DesktopAppearance(val label: String, val mime: String, val folder: Boolean,
         val fallback: String, val icon: Bitmap?)
-    data class Desktop(val name: String, val layout: String?, val workspaces: List<String>, val files: List<DesktopEntry>)
-    data class DesktopPin(val workspace: String, val reference: String)
+    data class Desktop(val name: String, val directoryUri: Uri, val layout: String?,
+        val workspaces: List<String>, val files: List<DesktopEntry>)
+    data class DesktopPin(val workspace: String, val entry: String, val targetUri: String)
 
     fun directory(category: String?): Directory {
         val reply = call("directory") { putString("category", category) }
@@ -42,6 +47,7 @@ internal class Programs(private val context: Context) {
         call("save-dock-settings") {
             putString("expected", expected)
             putInt("heightDp", settings.heightDp)
+            putInt("slotWidthDp", settings.slotWidthDp)
             putInt("backgroundAlpha", settings.backgroundAlpha)
             putString("backgroundColor", settings.backgroundColor)
             putInt("borderAlpha", settings.borderAlpha)
@@ -57,6 +63,7 @@ internal class Programs(private val context: Context) {
             configXml,
             DockSettings(
                 reply.getInt("heightDp", 100),
+                reply.getInt("slotWidthDp", 72),
                 reply.getInt("backgroundAlpha", 30),
                 reply.getString("backgroundColor"),
                 reply.getInt("borderAlpha", 50),
@@ -88,19 +95,31 @@ internal class Programs(private val context: Context) {
         val reply = call(operation) { putString("name", name) }
         val entries = if (Build.VERSION.SDK_INT >= 33) reply.getParcelableArrayList("launchers", Bundle::class.java)
         else @Suppress("DEPRECATION") reply.getParcelableArrayList<Bundle>("launchers")
-        return Desktop(requireNotNull(reply.getString("name")), reply.getString("layout"),
+        val directoryUri = reply.getString("directoryUri")?.let(Uri::parse) ?: directory(null).uri
+        return Desktop(requireNotNull(reply.getString("name")), directoryUri, reply.getString("layout"),
             reply.getStringArrayList("workspaces").orEmpty(), entries.orEmpty().map {
+                val packageName = it.getString("package")
+                val missingProgram = if (it.containsKey("missingProgram")) it.getBoolean("missingProgram")
+                    else packageName?.let { pkg ->
+                        runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.isFailure
+                    } ?: false
                 DesktopEntry(requireNotNull(it.getString("name")), requireNotNull(it.getString("label")),
-                    it.getString("mime").orEmpty(), it.getString("package"), it.getString("shortcutId"),
-                    it.getBoolean("folder"), it.getBoolean("isLink"))
+                    it.getString("mime").orEmpty(), packageName,
+                    it.getBoolean("folder"), it.getBoolean("isLink"), missingProgram)
             })
     }
 
-    fun desktopAppearance(workspace: String, entry: String, iconSize: Int): DesktopAppearance {
+    fun desktopAppearance(
+        workspace: String,
+        entry: String,
+        iconSize: Int,
+        searchHigherAuthority: Boolean = false,
+    ): DesktopAppearance {
         val reply = call("desktop-entry-appearance") {
             putString("name", workspace)
             putString("entry", entry)
             putInt("iconSize", iconSize)
+            putBoolean("searchHigherAuthority", searchHigherAuthority)
         }
         val icon = if (Build.VERSION.SDK_INT >= 33) reply.getParcelable("icon", Bitmap::class.java)
         else @Suppress("DEPRECATION") reply.getParcelable("icon")
@@ -114,22 +133,40 @@ internal class Programs(private val context: Context) {
         else @Suppress("DEPRECATION") reply.getParcelable("preview")
     }
 
-    fun saveWorkspace(name: String, expected: String?, layout: String) {
-        call("save-desktop") {
+    fun saveWorkspace(name: String, expected: String?, layout: String): String {
+        val reply = call("save-desktop") {
             putString("name", name)
             putString("expected", expected)
             putString("layout", layout)
         }
+        return reply.getString("layout") ?: layout
     }
 
     fun openSelection(selection: Uri): OpenTarget =
         openTarget(call("open-selection") { putString("selection", selection.toString()) })
+
+    fun changeIcon(uri: Uri): OpenTarget = openTarget(call("change-icon") {
+        putString("uri", uri.toString())
+    })
+
+    fun changeDesktopEntryIcon(workspace: String, filename: String): OpenTarget =
+        openTarget(call("change-icon") {
+            putString("name", workspace)
+            putString("entry", filename)
+        })
 
     fun openDesktopEntry(workspace: String, filename: String?): OpenTarget =
         openTarget(call("open-desktop-entry") {
             putString("name", workspace)
             putString("entry", filename)
         })
+
+    fun createDesktopLink(workspace: String, source: Uri) {
+        call("create-desktop-link") {
+            putString("name", workspace)
+            putString("uri", source.toString())
+        }
+    }
 
     fun createDesktopFolder(workspace: String, folder: String) {
         call("create-desktop-folder") {
@@ -201,10 +238,19 @@ internal class Programs(private val context: Context) {
         putBoolean("occupied", occupied)
         putBoolean("createDockShortcutForNonLinks", createDockShortcutForNonLinks)
         cell?.let {
+            fun halfSlotParts(value: Double): Pair<Int, Int> {
+                val whole = floor(value)
+                val halfOffset = ((value - whole) * 2.0).roundToInt().coerceIn(0, 1)
+                return whole.toInt() to halfOffset
+            }
+            val (column, columnOffsetHalf) = halfSlotParts(it.column)
+            val (row, rowOffsetHalf) = halfSlotParts(it.row)
             putString("expected", expected)
             putString("layout", layout.encode())
-            putInt("column", it.column)
-            putInt("row", it.row)
+            putInt("column", column)
+            putInt("row", row)
+            putInt("columnOffsetHalf", columnOffsetHalf)
+            putInt("rowOffsetHalf", rowOffsetHalf)
         }
         putBinder("home-callback", changed)
     })
@@ -220,9 +266,6 @@ internal class Programs(private val context: Context) {
         if (reply.getBoolean("ignored")) return OpenTarget.Ignored
         if (reply.getBoolean("desktopChanged")) return OpenTarget.DesktopChanged
         reply.getString("package")?.let { return OpenTarget.App(it) }
-        reply.getString("shortcutPackage")?.let {
-            return OpenTarget.Pin(it, requireNotNull(reply.getString("shortcutId")))
-        }
         val intent = if (Build.VERSION.SDK_INT >= 33) {
             reply.getParcelable("launch", PendingIntent::class.java)
         } else {
@@ -232,20 +275,24 @@ internal class Programs(private val context: Context) {
         return OpenTarget.Launch(requireNotNull(intent))
     }
 
-    fun pinShortcut(packageName: String, id: String, label: String, icon: String?): DesktopPin {
+    fun pinShortcut(packageName: String, label: String, icon: String?): DesktopPin {
         val reply = call("pin-desktop-shortcut") {
             putString("package", packageName)
-            putString("shortcutId", id)
             putString("label", label)
             putString("icon", icon)
         }
-        return DesktopPin(requireNotNull(reply.getString("workspace")), requireNotNull(reply.getString("pin")))
+        return DesktopPin(
+            requireNotNull(reply.getString("workspace")),
+            requireNotNull(reply.getString("entry")),
+            requireNotNull(reply.getString("targetUri")),
+        )
     }
 
     fun removePin(pin: DesktopPin) {
         call("remove-desktop-pin") {
             putString("name", pin.workspace)
-            putString("pin", pin.reference)
+            putString("entry", pin.entry)
+            putString("targetUri", pin.targetUri)
         }
     }
 
@@ -253,7 +300,6 @@ internal class Programs(private val context: Context) {
         data object Ignored : OpenTarget
         data object DesktopChanged : OpenTarget
         data class App(val packageName: String) : OpenTarget
-        data class Pin(val packageName: String, val id: String) : OpenTarget
         data class Launch(val pending: PendingIntent) : OpenTarget
     }
 
@@ -273,7 +319,7 @@ internal class Programs(private val context: Context) {
     private fun call(operation: String, arguments: Bundle.() -> Unit = {}): Bundle {
         check(FolderStorage.available(context)) { context.getString(R.string.folder_missing) }
         val args = Bundle().apply {
-            putInt("version", 1)
+            putInt("version", PROTOCOL_VERSION)
             putString("operation", operation)
             arguments()
         }
@@ -282,7 +328,7 @@ internal class Programs(private val context: Context) {
         } catch (unsupported: UnsupportedOperationException) {
             throw IllegalStateException(context.getString(R.string.folder_update_needed), unsupported)
         }
-        check(reply?.getInt("version") == 1) { context.getString(R.string.folder_update_needed) }
+        check(reply?.getInt("version") == PROTOCOL_VERSION) { context.getString(R.string.folder_update_needed) }
         val result = requireNotNull(reply)
         result.getString("error")?.let { error(it) }
         return result
@@ -291,5 +337,6 @@ internal class Programs(private val context: Context) {
     companion object {
         private val AUTHORITY = Uri.parse("content://" + FileSelectionContract.INFINIFOLDER_SELECTION_AUTHORITY)
         private const val METHOD = "com.infinifolder.launch.PROGRAMS"
+        private const val PROTOCOL_VERSION = 2
     }
 }

@@ -30,8 +30,8 @@ public contract.
 | Path | Contents and ownership |
 | --- | --- |
 | `infini/launch/programs/` | The user-managed Programs tree and its app `.iflink` files. Sync creates missing app links and the destination category folders through Folder. |
-| `infini/launch/dock/` | User-managed shortcuts and other resources. A hidden `.folder.xml` sets the dock presentation. |
-| `infini/launch/desktop/<workspace>/.desktop.json` | Workspace grid, widget and launcher bounds (whole-cell spans with optional half-cell position offsets), bottom-to-top layer order, per-item horizontal and vertical dp margins, and widget bindings. |
+| `infini/launch/dock/` | User-managed shortcuts and other resources. A hidden `.folder.xml` stores dock appearance, height, and a DP slot-width guide. |
+| `infini/launch/desktop/<workspace>/.desktop.json` | Per-orientation preferred slot widths in dp, portrait and landscape grids and item bounds in signed slot coordinates and spans, bottom-to-top layer order, per-item horizontal and vertical dp margins, widget bindings, and each Folder browser widget's root and optional custom URI. Both orientations remain in this one descriptor. |
 | `infini/launch/desktop/<workspace>/` | Direct child files and shortcuts appear as desktop launchers. |
 | `infini/launch/desktop/.active` | The selected workspace directory name. |
 | `infini/launch/workspaces/layout.json` | Legacy layout copied into Home when its desktop settings are missing. |
@@ -62,20 +62,22 @@ previews in memory. Folder supplies the preview for its current Programs
 surface through the same caller-verified provider.
 
 The Programs-specific Android provider method is
-`com.infinifolder.launch.PROGRAMS`, version 1, on
+`com.infinifolder.launch.PROGRAMS`, version 2, on
 `content://com.infinifolder.selection`. The caller is verified by the provider.
 It returns the Programs or dock directory, lists named desktop workspaces and
 their direct file launchers, provides each launcher's resolved label and icon
 from Folder's shared resource icon resolver, reads or saves dock presentation
-and desktop settings,
-resolves foreground opens, manages native shortcut files, orders and removes
-dock entries, routes launcher moves between managed directories, runs
+and desktop settings, launches Folder's custom icon picker for managed items,
+resolves foreground opens, stores Android pin requests as direct app package
+links, orders and removes dock entries, routes launcher moves between managed directories, runs
 reconciliation, and acknowledges pending notices. The initial client lives in InfiniLaunch because the method is
 specific to this app. libinfiniselect's existing browser and `.iflink` format
-are unchanged. The Folder implementation and wire fields are documented in
+are unchanged. Each link stores its authoritative target URI directly; app links
+use `apps://package/<package>` rather than a shortcut ID or lookup key. The Folder implementation and wire fields are documented in
 `docs/launch-programs.md` in the InfiniFolder repository.
 
-Folder requests a fresh current-profile Android inventory and applies the shared
+Folder requests a fresh current-profile Android inventory of user-installed
+packages, excludes system and updated-system packages, and applies the shared
 category helper. Folder atomically creates links for packages absent from the
 whole tree and stores the install checkpoint. The result identifies new apps
 and their actual category locations. Workspace writes replace the shared file

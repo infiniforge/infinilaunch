@@ -17,7 +17,7 @@ internal class DesktopItemFrame(
     open: () -> Unit,
     menu: () -> Unit,
     private val lockedLongPress: () -> Unit,
-    private val drop: (Programs.DesktopEntry, Float, Float) -> Boolean,
+    private val drop: (Programs.DesktopEntry, WorkspaceView.DesktopMoveDrop) -> Boolean,
 ) : FrameLayout(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var startX = 0f
@@ -30,7 +30,9 @@ internal class DesktopItemFrame(
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             lockedLongPress()
         } else {
-            held = workspace.armDesktopMove(this, startX, startY, item.isLink, preview)
+            held = workspace.armDesktopMove(
+                this, startX, startY, item.isLink, item.filename, preview,
+            )
             if (held) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
     }
@@ -63,7 +65,7 @@ internal class DesktopItemFrame(
                 release()
                 val position = workspace.finishDesktopMove(this, event.rawX, event.rawY)
                 when {
-                    position != null && moved -> drop(item, position.x, position.y)
+                    position != null && moved -> drop(item, position)
                     position != null -> performLongClick()
                     !held && !moved -> performClick()
                 }

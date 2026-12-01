@@ -16,11 +16,13 @@ parent folder. One link anywhere in Programs or the desktop workspace tree
 satisfies the package. Keep user-created links where they are. A package without
 a launch activity uses Folder's existing App Info behavior when Android allows it.
 
-For a missing package, create one link in the directory matching its defined
-`AppCategories` category. Use the shared classification rules, including their
-system and uncategorized cases. Custom placements take precedence once a link
-exists. Preserve existing folder names and file contents. A deleted last link
-is restored on the next successful pass if its package is still installed.
+For a missing user-installed package, create one link in the directory matching
+its defined `AppCategories` category. Packages marked `FLAG_SYSTEM` or
+`FLAG_UPDATED_SYSTEM_APP` are excluded from detection, link generation, and
+install notices. Existing user-created links to system apps remain untouched.
+Custom placements take precedence once a link exists. Preserve existing folder
+names and file contents. A deleted last link is restored on the next successful
+pass if its package is still installed and is not a system package.
 
 ## Triggers and job lifetime
 
@@ -34,16 +36,18 @@ is restored on the next successful pass if its package is still installed.
 - Startup catches up after the process dies or misses a callback. Android does
   not guarantee a cold start of InfiniLaunch for arbitrary package installs.
   An update event is distinct from an install event.
-- Home shows **Checking installed apps…** while a pass is active. This
-  indicator is separate from Android notifications for new installs.
-  Existing links stay available and Folder refreshes the open listing as new
-  links appear. Returning from an app keeps the current process's scan schedule.
+- Home shows a short **Checking installed apps…** toast when a pass starts.
+  The toast does not resize the workspace and is separate from Android
+  notifications for new installs. Existing links stay available and Folder
+  refreshes the open listing as new links appear. Returning from an app keeps
+  the current process's scan schedule.
 
 ## Pass workflow
 
-1. Request a fresh, complete current-profile installation inventory from Folder.
-   Android is the source of installed package state. Cover packages Folder can
-   see, including packages with no launcher activity. Treat an unavailable or
+1. Request a fresh, complete current-profile inventory of user-installed
+   packages from Folder. Android is the source of installed package state.
+   Cover packages Folder can see, including packages with no launcher activity,
+   and exclude system and updated-system packages. Treat an unavailable or
    incomplete inventory as a failed pass.
 2. Resolve the real Programs root and desktop root through Folder. Walk real
    subdirectories under Programs and every workspace in `infini/launch/desktop`,
@@ -99,3 +103,12 @@ clearing existing files.
 - [Android implicit broadcast limits](https://developer.android.com/develop/background-work/background-tasks/broadcasts/broadcast-exceptions)
 - [Android package install timestamps](https://developer.android.com/reference/android/content/pm/PackageInfo#firstInstallTime)
 - [Architecture and provider ownership](architecture.md)
+
+## Category artwork
+
+Folder defaults the Programs root's `.folder.xml` to `directoryIcons="category"`,
+so category directories use raw theme images. Missing category images fall back
+to folder artwork. Set `directoryIcons="folder"` to opt into folder images; Folder
+preserves that explicit choice on future Programs requests. Existing custom icon
+files retain priority. The metadata belongs to the real shared Programs directory
+and applies in Folder's full browser as well as Launch's embedded browser.
