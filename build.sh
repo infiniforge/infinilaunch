@@ -21,4 +21,5 @@ if [ -n "${TERMUX_VERSION:-}" ]; then
 fi
 
 python3 scripts/fetch-dependencies.py
+python3 libraries/libinfiniselect/scripts/check-client-storage.py .
 exec ./gradlew :app:assembleDebug "$@"

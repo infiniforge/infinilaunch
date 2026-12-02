@@ -15,3 +15,5 @@ for later milestones. Cross-app device checks are pending.
 
 The local design docs describe the planned changes. The ecosystem map is a
 generated inventory and is updated through the central InfiniForge manifest.
+
+- [File selection and storage gateway](storage-gateway.md).

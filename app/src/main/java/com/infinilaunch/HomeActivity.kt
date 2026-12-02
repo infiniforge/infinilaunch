@@ -1674,10 +1674,8 @@ class HomeActivity : Activity() {
         pendingFolderLocationItem = item
         pendingFolderLocationAddsWidget = addsWidget
         try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-            }
+            val intent = io.github.gretchycat.infiniselect.StorageAccess.directoryIntent(this)
+                .putExtra(io.github.gretchycat.infiniselect.StorageAccess.EXTRA_REQUIRE_FOLDER, true)
             startActivityForResult(intent, FOLDER_TREE_REQUEST)
         } catch (_: ActivityNotFoundException) {
             pendingFolderLocationItem = null
@@ -1699,14 +1697,17 @@ class HomeActivity : Activity() {
             Toast.makeText(this, R.string.folder_permission_failed, Toast.LENGTH_LONG).show()
             return
         }
-        runCatching { contentResolver.takePersistableUriPermission(uri, access) }
-            .onSuccess {
+        runCatching {
+            io.github.gretchycat.infiniselect.StorageAccess.persist(this, result)
+            io.github.gretchycat.infiniselect.InfiniSelect.readResult(this, result).items.firstOrNull()?.authoritativeUri ?: uri
+        }
+            .onSuccess { selectedUri ->
                 val item = pendingFolderLocationItem
                 val addsWidget = pendingFolderLocationAddsWidget
                 pendingFolderLocationItem = null
                 pendingFolderLocationAddsWidget = false
-                if (addsWidget) addFolderBrowserWidget(FolderWidgetRoot.CUSTOM, uri.toString())
-                else item?.let { saveFolderWidgetRoot(it, FolderWidgetRoot.CUSTOM, uri.toString()) }
+                if (addsWidget) addFolderBrowserWidget(FolderWidgetRoot.CUSTOM, selectedUri.toString())
+                else item?.let { saveFolderWidgetRoot(it, FolderWidgetRoot.CUSTOM, selectedUri.toString()) }
             }
             .onFailure {
                 pendingFolderLocationItem = null
@@ -1716,13 +1717,9 @@ class HomeActivity : Activity() {
     }
 
     private fun shareFolderLocation(uri: android.net.Uri) {
-        if (!uri.scheme.equals("content", ignoreCase = true)) return
-        val persisted = contentResolver.persistedUriPermissions.firstOrNull {
-            it.uri == uri && it.isReadPermission
-        } ?: error(getString(R.string.folder_permission_failed))
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION or
-            if (persisted.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
-        grantUriPermission(FOLDER_PACKAGE, uri, flags)
+        check(io.github.gretchycat.infiniselect.StorageAccess.grantTo(this, uri, FOLDER_PACKAGE)) {
+            getString(R.string.folder_permission_failed)
+        }
     }
 
     private fun saveFolderWidgetRoot(item: WorkspaceItem, root: FolderWidgetRoot, uri: String?) {

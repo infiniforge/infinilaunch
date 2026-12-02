@@ -38,4 +38,6 @@ if (System.getenv("ANDROID_HOME").isNullOrBlank() &&
 }
 
 include(":app")
+val dependencyRoot = file("libraries")
+System.setProperty("infini.dependencies", dependencyRoot.canonicalPath)
 includeBuild("libraries/libinfiniselect")

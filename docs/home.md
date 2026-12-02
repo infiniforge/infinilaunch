@@ -157,6 +157,16 @@ activity to open them. Drag and transfer completion callbacks use the documented
 `com.infiniforge.launch.HomeCallbacks` Binder protocol, independent of either
 app's class loader.
 
+Folder creates new dock presentation files with category icons enabled. A folder
+shortcut in the dock uses that dock setting while retaining its destination's
+name and icon identity, including after cached redraws. Folder's directory
+configuration editor can switch the dock back to folder artwork. Existing custom
+presentation files and explicit choices are preserved.
+
+The dock omits shortcut/link arrow badges. Folder also omits these badges in
+its Pin board strip and Pin board listing; these surfaces already present their
+contents as launchers. Shortcut targets and tap behavior stay the same.
+
 ### Pinned shortcuts
 
 When InfiniLaunch is the default Home, a valid Android shortcut pin request

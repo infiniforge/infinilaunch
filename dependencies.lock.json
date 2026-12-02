@@ -3,7 +3,15 @@
   "repositories": {
     "libinfiniselect": {
       "url": "https://github.com/infiniforge/libinfiniselect.git",
-      "commit": "accfe3008bec06987892269ec37a497ce09f0844"
+      "commit": "a6c8c72919a73c3cb5c13f6f70dae793a022a484"
+    },
+    "libinfinicore": {
+      "url": "https://github.com/infiniforge/libinfinicore.git",
+      "commit": "0f98a0e9c94e9de0133e4e1ab53a1274b0fd33d8"
+    },
+    "libinfinistream": {
+      "url": "https://github.com/infiniforge/libinfinistream.git",
+      "commit": "6a551a523f3161902b3a1f70902fd2a4ee49a6cd"
     }
   }
 }
