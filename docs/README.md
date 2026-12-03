@@ -17,3 +17,5 @@ The local design docs describe the planned changes. The ecosystem map is a
 generated inventory and is updated through the central InfiniForge manifest.
 
 - [File selection and storage gateway](storage-gateway.md).
+
+- [Shared debug actions](debug-actions.md): supplied button, long-press destination and report export.

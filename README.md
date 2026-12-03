@@ -39,3 +39,5 @@ and Folder's shared storage access.
 - [Workspaces, widgets, and wallpaper](docs/home.md)
 - [Implementation workflow and acceptance checks](docs/workflow.md)
 - [Documentation index](docs/README.md)
+
+Debug builds share [standard screenshot/log export actions](docs/debug-actions.md).

@@ -34,3 +34,7 @@ behavior and planned milestones.
 4. Update the documentation index and relevant behavior or API docs with the
    implementation. The generated ecosystem map is synchronized centrally and
    must not be edited in this repository.
+
+Use the pinned libinfinibug public API for debug buttons, screenshots, report notes
+and export; see docs/debug-actions.md and libraries/libinfinibug/docs/integration.md.
+Do not add separate debug sharing, pickers, capture or GitHub authorization code.

@@ -12,6 +12,10 @@
     "libinfinistream": {
       "url": "https://github.com/infiniforge/libinfinistream.git",
       "commit": "6a551a523f3161902b3a1f70902fd2a4ee49a6cd"
+    },
+    "libinfinibug": {
+      "url": "https://github.com/infiniforge/libinfinibug.git",
+      "commit": "fddca6b5cb31ed4456d05efecfa5643724f8b770"
     }
   }
 }

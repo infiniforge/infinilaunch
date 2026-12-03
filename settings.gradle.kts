@@ -41,3 +41,5 @@ include(":app")
 val dependencyRoot = file("libraries")
 System.setProperty("infini.dependencies", dependencyRoot.canonicalPath)
 includeBuild("libraries/libinfiniselect")
+
+includeBuild("libraries/libinfinibug")

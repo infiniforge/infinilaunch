@@ -28,5 +28,6 @@ kotlin {
 }
 
 dependencies {
+    implementation("org.infiniforge.libinfinibug:bug-android:0.1.0")
     implementation("io.github.gretchycat.libinfiniselect:select-android:0.2.4")
 }
