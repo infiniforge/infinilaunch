@@ -3,7 +3,7 @@
   "repositories": {
     "libinfiniselect": {
       "url": "https://github.com/infiniforge/libinfiniselect.git",
-      "commit": "44b2ac9e9e12628615e37c78f9c7c34aa3c9b8ca"
+      "commit": "d75ec79db54b956dec4f781e21286d8a3ad01dc0"
     },
     "libinfinicore": {
       "url": "https://github.com/infiniforge/libinfinicore.git",
