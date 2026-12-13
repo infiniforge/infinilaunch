@@ -78,8 +78,11 @@ custom SAF directory. Each widget's descriptor entry stores
 its root and custom URI with its placement and size; portrait and landscape
 arrangements remain in the same workspace descriptor. Long-pressing an item in the embedded folder
 view offers **Copy to desktop**, which creates a link and leaves the source in place. Dragging keeps its existing move behavior. Press **Save** to
-apply layout edits. InfiniLaunch also removes Android's default widget-host padding, so
-widgets can reach their slot edges at zero margin. Overlapping items are saved
+apply layout edits. At zero margin, the launcher lays out each item against its
+slot edges. Home reserves space for the visible status and navigation bars.
+The workspace and dock fill the remaining area without extra edge margins.
+InfiniLaunch gives hosted widgets their full measured size and their providers
+control the layout inside that area. Overlapping items are saved
 with their stacking order: the top item draws above the others and receives
 touch interaction. Use the previous/next controls to select items, including a
 fully covered item. **Save** commits the complete arrangement through
@@ -150,7 +153,14 @@ the badge clears when it leaves the dock. InfiniFolder's normal Pin board
 remains a separate interface with the same animated insertion feedback. About
 four or five slots fit at normal phone widths, wider views fit more, and extra
 items scroll left to right.
-Desktop app links launch the package entry point from their direct
+**Add to desktop** creates a shortcut to the resolved folder. Opening a folder
+shortcut from the desktop, dock, or an embedded Folder widget opens a floating
+window at its destination. The InfiniFolder app icon opens a floating Virtual
+root, and **Browse workspace** opens the workspace in a floating window. If
+overlay access is missing, InfiniFolder prompts for permission. Expand opens the
+currently displayed folder in the full InfiniFolder interface.
+
+Other desktop app links launch the package entry point from their direct
 `apps://package/<package>` target. A link to an app that is no longer installed
 is shown at 50% alpha and remains available to open the installer prompt. Other dock entries are resolved by Folder and passed to the visible Home
 activity to open them. Drag and transfer completion callbacks use the documented
@@ -170,13 +180,12 @@ contents as launchers. Shortcut targets and tap behavior stay the same.
 ### Pinned shortcuts
 
 When InfiniLaunch is the default Home, a valid Android shortcut pin request
-uses the publisher's icon and label and places a real `.iflink` in the
-current workspace. The link stores the publisher package's authoritative
-`apps://package/<package>` target and opens that app's entry point. Android
-hides the publisher shortcut's intent from launcher apps, so the deep shortcut
-is not stored as a link target. The pin handler runs without a window or a
-second prompt. Use **Remove** in the desktop menu to move the link out of the
-workspace. Earlier dock links can be opened from the dock.
+uses the publisher's icon and label and places a real `.iflink` in the current
+workspace. A pin from InfiniFolder can carry a Folder document reference in its
+extras. Folder saves the actual file or directory target. For other publishers,
+the link uses `apps://package/<package>` to open the app's entry point.
+The pin handler runs without a window or a second prompt. Use **Remove** in
+the desktop menu to move the link out of the workspace.
 [Android pin request contract](https://developer.android.com/reference/android/content/pm/LauncherApps.PinItemRequest)
 
 ### Embedded backgrounds

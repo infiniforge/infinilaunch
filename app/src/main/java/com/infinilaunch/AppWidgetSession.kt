@@ -5,9 +5,12 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import android.util.SizeF
 
 /** Android binding, configuration and view lifecycle shared by Clock and workspace widgets. */
 internal class AppWidgetSession(
@@ -17,7 +20,16 @@ internal class AppWidgetSession(
     private val onBound: (WidgetBinding?) -> Unit,
 ) {
     private val manager = AppWidgetManager.getInstance(activity)
-    private val host = AppWidgetHost(activity, hostId)
+    private val host = object : AppWidgetHost(activity, hostId) {
+        override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo): AppWidgetHostView =
+            object : AppWidgetHostView(context) {
+                override fun setAppWidget(appWidgetId: Int, info: AppWidgetProviderInfo?) {
+                    super.setAppWidget(appWidgetId, info)
+                    // Android reapplies its padding whenever the provider is rebound or updated.
+                    setPadding(0, 0, 0, 0)
+                }
+            }
+    }
     private val pendingKey = "widgetRequest$hostId"
     private var pending: Int? = null
     val isBinding get() = pending != null
@@ -44,22 +56,30 @@ internal class AppWidgetSession(
     fun view(binding: WidgetBinding): AppWidgetHostView? {
         val info = provider(binding) ?: return null
         val view = runCatching { host.createView(activity, binding.id, info) }.getOrNull() ?: return null
-        // AppWidgetHostView automatically adds the platform default padding.
-        // WorkspaceLayout owns InfiniLaunch margins, so zero the host padding
-        // and let the widget fill its assigned grid bounds by default.
-        view.setPadding(0, 0, 0, 0)
-        view.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
-            if (r - l != oldR - oldL || b - t != oldB - oldT) {
-                val density = activity.resources.displayMetrics.density
-                val width = ((r - l) / density).toInt()
-                val height = ((b - t) / density).toInt()
-                if (width > 0 && height > 0) {
-                    @Suppress("DEPRECATION")
-                    view.updateAppWidgetSize(Bundle(), width, height, width, height)
-                }
+        view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val width = right - left
+            val height = bottom - top
+            if (width > 0 && height > 0 && (width != oldRight - oldLeft || height != oldBottom - oldTop)) {
+                val density = view.resources.displayMetrics.density
+                updateWidgetSize(view, SizeF(width / density, height / density))
             }
         }
         return view
+    }
+
+    private fun updateWidgetSize(view: AppWidgetHostView, size: SizeF) {
+        val widthDp = size.width.toInt().coerceAtLeast(1)
+        val heightDp = size.height.toInt().coerceAtLeast(1)
+        // AppWidgetHostView.updateAppWidgetSize subtracts framework padding from the reported size.
+        view.updateAppWidgetOptions(Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, widthDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, widthDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, heightDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, heightDp)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(size))
+            }
+        })
     }
 
     fun bind(info: AppWidgetProviderInfo, interactive: Boolean) {

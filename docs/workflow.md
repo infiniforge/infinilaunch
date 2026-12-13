@@ -87,8 +87,12 @@ These checks define release evidence. They are pending.
   launch an app, return with Home, and switch back to another Home app.
 - **Real Programs tree:** Seed visible packages into category directories. Open
   a generated link in both InfiniFolder and the embedded Folder view. Check a
-  package without a launch activity. Rename, move, and duplicate links, including a
-  move into a nested custom category. Add ordinary files and directory links.
+  user-installed package without a launch activity. Refresh with preinstalled
+  Google apps such as Gmail, Chrome, and the Play Store, including a version
+  updated through Play. Check that each gets one working link and that the
+  refresh skips Google background components and creates no install notice for
+  those preloaded apps. Rename, move, and duplicate links, including a move
+  into a nested custom category. Add ordinary files and directory links.
   Inspect the actual tree after another pass. Verify that removing the last
   installed app link restores it quietly and that uninstalling does not erase
   it.
@@ -112,9 +116,14 @@ These checks define release evidence. They are pending.
   that releasing stores the new DP guide for that orientation only, preserving
   the other orientation's value. Column and row counts round up from the
   square-slot guide and recalculate for each orientation. Verify both axes fill
-  the area above the dock and below system bars. Move an item beyond the edge in
-  one orientation, rotate, and confirm it is projected onto the other grid with
-  a similar relative position and resized bounds. Confirm both arrangements
+  the workspace's full width and height above the dock. Place application
+  widgets against the top, left, and right edges and set both margins to zero.
+  Check that their host bounds meet the slot edges before and after a provider
+  update, and check that a positive margin still insets the selected widget.
+  Repeat in portrait and landscape with the status and navigation bars visible,
+  then with navigation hidden. Verify that only visible bars take up space.
+  Move an item beyond the edge in one orientation, rotate, and confirm it is
+  projected onto the other grid with a similar relative position and resized bounds. Confirm both arrangements
   persist together in the same `.desktop.json`. Check that orientation-specific
   moves and resizes survive reopening Home and that a failed save keeps the
   draft visible. Check frozen previews

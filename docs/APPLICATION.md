@@ -16,11 +16,12 @@ navigation and edits through its existing tools. Tapping an app link uses
 InfiniFolder's existing application-link dispatch, and other items open through
 the applicable InfiniFolder workflow.
 
-On startup or an Android install event, a short background job makes sure every
-installed package visible in the supported Android profile has an app link
-somewhere under Programs. It places missing links in their defined categories and
-keeps existing placements. After a successful pass, it reports only genuine new
-installs and their actual locations. [Programs sync](programs.md) defines the
+On startup, on Home refresh, or after an Android install event, a short
+background job checks visible user-installed packages and launchable
+preinstalled Google apps in the current Android profile. It creates missing
+links in Programs and keeps existing placements in Programs or on the desktop.
+After a successful pass, it reports genuine new user installs and their actual
+locations. [Programs sync](programs.md) defines the
 rules for initial setup, repairs, and interrupted passes.
 
 ## Home, widgets, and wallpaper

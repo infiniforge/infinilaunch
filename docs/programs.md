@@ -16,17 +16,19 @@ parent folder. One link anywhere in Programs or the desktop workspace tree
 satisfies the package. Keep user-created links where they are. A package without
 a launch activity uses Folder's existing App Info behavior when Android allows it.
 
-For a missing user-installed package, create one link in the directory matching
-its defined `AppCategories` category. Packages marked `FLAG_SYSTEM` or
-`FLAG_UPDATED_SYSTEM_APP` are excluded from detection, link generation, and
-install notices. Existing user-created links to system apps remain untouched.
-Custom placements take precedence once a link exists. Preserve existing folder
-names and file contents. A deleted last link is restored on the next successful
-pass if its package is still installed and is not a system package.
+Programs creates links for user-installed packages and for preinstalled Google
+apps with an enabled, exported Android launcher activity. The Google package
+check covers the `com.google.` namespace, Chrome's release channels, and the
+Play Store. Preinstalled Google apps qualify even after a Play Store update.
+New links use the app's `AppCategories` category. Unclassified apps go in
+Other. Existing links keep their names and locations, including manually added
+system links. If an eligible app loses its last link, the next successful pass
+restores it.
 
 ## Triggers and job lifetime
 
-- When the launcher starts, queue a one-time pass on a background worker.
+- Queue a pass on a background worker when the launcher starts or receives a
+  Home intent while it is open.
 - When Android delivers `LauncherApps.Callback.onPackageAdded` for the supported
   profile, queue the same work. Register the callback with the process lifetime
   so a live Home process can receive events while another app is foregrounded.
@@ -44,11 +46,10 @@ pass if its package is still installed and is not a system package.
 
 ## Pass workflow
 
-1. Request a fresh, complete current-profile inventory of user-installed
-   packages from Folder. Android is the source of installed package state.
-   Cover packages Folder can see, including packages with no launcher activity,
-   and exclude system and updated-system packages. Treat an unavailable or
-   incomplete inventory as a failed pass.
+1. Folder queries Android for a fresh current-profile inventory. It includes
+   visible user-installed packages even when they have no launcher activity
+   and checks Android's launcher activities for preinstalled Google apps.
+   An unavailable or incomplete inventory fails the pass.
 2. Resolve the real Programs root and desktop root through Folder. Walk real
    subdirectories under Programs and every workspace in `infini/launch/desktop`,
    including user-created and hidden folders. Never traverse symbolic links,
@@ -75,8 +76,9 @@ installed again later. The worker never opens any link.
 ## Install notifications
 
 The first successful pass seeds the directory and records a baseline silently.
-After that, post one summary for the genuine new installs handled in that pass.
-Include each application's label and its actual location, such as
+After that, post one summary for genuine new user installs handled in that
+pass. Adding a link for a preinstalled Google app is silent. Include each
+application's label and its actual location, such as
 `Programs/Audio`, `Programs/Work/Tools`, or `Desktop/Phone/Media`. Tapping the
 summary opens Home; use a category deep link only when all reported apps are in
 the same Programs category. An install can be reported at its existing Programs

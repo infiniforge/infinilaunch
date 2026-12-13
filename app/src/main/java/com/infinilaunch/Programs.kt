@@ -275,9 +275,10 @@ internal class Programs(private val context: Context) {
         return OpenTarget.Launch(requireNotNull(intent))
     }
 
-    fun pinShortcut(packageName: String, label: String, icon: String?): DesktopPin {
-        val reply = call("pin-desktop-shortcut") {
+    fun pinShortcut(packageName: String, label: String, icon: String?, folderSource: String?): DesktopPin {
+        val reply = call(if (folderSource == null) "pin-desktop-shortcut" else "pin-folder-shortcut") {
             putString("package", packageName)
+            putString("source", folderSource)
             putString("label", label)
             putString("icon", icon)
         }

@@ -88,7 +88,9 @@ class LaunchApplication : Application() {
                     ?: packageName.take(200)
                 val programs = Programs(this)
                 val icon = shortcutIcon(launcher, shortcut, densityDpi)
-                val pin = programs.pinShortcut(packageName, label, icon)
+                val folderSource = if (packageName == "com.infinifolder")
+                    shortcut.extras?.getString("com.infinifolder.shortcut.SOURCE") else null
+                val pin = programs.pinShortcut(packageName, label, icon, folderSource)
                 var accepted = false
                 try {
                     accepted = request.accept()

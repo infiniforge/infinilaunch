@@ -3,19 +3,19 @@
   "repositories": {
     "libinfiniselect": {
       "url": "https://github.com/infiniforge/libinfiniselect.git",
-      "commit": "d75ec79db54b956dec4f781e21286d8a3ad01dc0"
+      "commit": "f2ca1c62b57387e67ef9565abc9b0f89438b8fae"
     },
     "libinfinicore": {
       "url": "https://github.com/infiniforge/libinfinicore.git",
-      "commit": "0f98a0e9c94e9de0133e4e1ab53a1274b0fd33d8"
+      "commit": "4e34f18cb6f1c96d78afb93913d18792da3a7aa7"
     },
     "libinfinistream": {
       "url": "https://github.com/infiniforge/libinfinistream.git",
-      "commit": "6a551a523f3161902b3a1f70902fd2a4ee49a6cd"
+      "commit": "6f52ef036a77d17b2fa8620b81608e0218cd73e7"
     },
     "libinfinibug": {
       "url": "https://github.com/infiniforge/libinfinibug.git",
-      "commit": "b2c0b238eed5792951f4f59ba794ba94d16612ff"
+      "commit": "1c2a2ee2a39d474eabc6b3c2514d6ef742945566"
     }
   }
 }

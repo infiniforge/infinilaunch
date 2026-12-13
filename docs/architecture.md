@@ -68,19 +68,19 @@ It returns the Programs or dock directory, lists named desktop workspaces and
 their direct file launchers, provides each launcher's resolved label and icon
 from Folder's shared resource icon resolver, reads or saves dock presentation
 and desktop settings, launches Folder's custom icon picker for managed items,
-resolves foreground opens, stores Android pin requests as direct app package
-links, orders and removes dock entries, routes launcher moves between managed directories, runs
+resolves foreground opens, stores Android pin requests with Folder resource
+references or app package targets, orders and removes dock entries, routes launcher moves between managed directories, runs
 reconciliation, and acknowledges pending notices. The initial client lives in InfiniLaunch because the method is
 specific to this app. libinfiniselect's existing browser and `.iflink` format
 are unchanged. Each link stores its authoritative target URI directly; app links
 use `apps://package/<package>` rather than a shortcut ID or lookup key. The Folder implementation and wire fields are documented in
 `docs/launch-programs.md` in the InfiniFolder repository.
 
-Folder requests a fresh current-profile Android inventory of user-installed
-packages, excludes system and updated-system packages, and applies the shared
-category helper. Folder atomically creates links for packages absent from the
-whole tree and stores the install checkpoint. The result identifies new apps
-and their actual category locations. Workspace writes replace the shared file
+Folder queries the current Android profile for user-installed packages and
+launchable preinstalled Google apps, then applies the shared category helper.
+Folder atomically creates links for eligible packages absent from the whole
+tree and stores the install checkpoint. The result identifies new user
+installs and their actual locations. Workspace writes replace the shared file
 only if it still matches what the launcher read. Wallpaper operations will
 extend the contract when that feature is implemented.
 
