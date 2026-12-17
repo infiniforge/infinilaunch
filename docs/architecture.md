@@ -77,7 +77,7 @@ use `apps://package/<package>` rather than a shortcut ID or lookup key. The Fold
 `docs/launch-programs.md` in the InfiniFolder repository.
 
 Folder queries the current Android profile for user-installed packages and
-launchable preinstalled Google apps, then applies the shared category helper.
+launchable preinstalled apps, then applies the shared category helper.
 Folder atomically creates links for eligible packages absent from the whole
 tree and stores the install checkpoint. The result identifies new user
 installs and their actual locations. Workspace writes replace the shared file

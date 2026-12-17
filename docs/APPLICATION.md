@@ -18,7 +18,7 @@ the applicable InfiniFolder workflow.
 
 On startup, on Home refresh, or after an Android install event, a short
 background job checks visible user-installed packages and launchable
-preinstalled Google apps in the current Android profile. It creates missing
+preinstalled apps in the current Android profile. It creates missing
 links in Programs and keeps existing placements in Programs or on the desktop.
 After a successful pass, it reports genuine new user installs and their actual
 locations. [Programs sync](programs.md) defines the

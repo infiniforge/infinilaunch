@@ -16,14 +16,13 @@ parent folder. One link anywhere in Programs or the desktop workspace tree
 satisfies the package. Keep user-created links where they are. A package without
 a launch activity uses Folder's existing App Info behavior when Android allows it.
 
-Programs creates links for user-installed packages and for preinstalled Google
-apps with an enabled, exported Android launcher activity. The Google package
-check covers the `com.google.` namespace, Chrome's release channels, and the
-Play Store. Preinstalled Google apps qualify even after a Play Store update.
-New links use the app's `AppCategories` category. Unclassified apps go in
-Other. Existing links keep their names and locations, including manually added
-system links. If an eligible app loses its last link, the next successful pass
-restores it.
+Programs creates links for user-installed packages and for preinstalled apps
+with an enabled, exported Android launcher activity. This includes Android
+Settings and preinstalled apps that have received updates. New links use the
+app's `AppCategories` category. Unclassified preinstalled apps go in System
+and unclassified user-installed apps go in Other. Existing links keep their
+names and locations, including manually added system links. If an eligible app
+loses its last link, the next successful pass restores it.
 
 ## Triggers and job lifetime
 
@@ -48,7 +47,7 @@ restores it.
 
 1. Folder queries Android for a fresh current-profile inventory. It includes
    visible user-installed packages even when they have no launcher activity
-   and checks Android's launcher activities for preinstalled Google apps.
+   and checks Android's launcher activities for preinstalled apps.
    An unavailable or incomplete inventory fails the pass.
 2. Resolve the real Programs root and desktop root through Folder. Walk real
    subdirectories under Programs and every workspace in `infini/launch/desktop`,
@@ -77,7 +76,7 @@ installed again later. The worker never opens any link.
 
 The first successful pass seeds the directory and records a baseline silently.
 After that, post one summary for genuine new user installs handled in that
-pass. Adding a link for a preinstalled Google app is silent. Include each
+pass. Adding a link for a preinstalled app is silent. Include each
 application's label and its actual location, such as
 `Programs/Audio`, `Programs/Work/Tools`, or `Desktop/Phone/Media`. Tapping the
 summary opens Home; use a category deep link only when all reported apps are in

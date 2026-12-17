@@ -87,16 +87,19 @@ These checks define release evidence. They are pending.
   launch an app, return with Home, and switch back to another Home app.
 - **Real Programs tree:** Seed visible packages into category directories. Open
   a generated link in both InfiniFolder and the embedded Folder view. Check a
-  user-installed package without a launch activity. Refresh with preinstalled
-  Google apps such as Gmail, Chrome, and the Play Store, including a version
-  updated through Play. Check that each gets one working link and that the
-  refresh skips Google background components and creates no install notice for
-  those preloaded apps. Rename, move, and duplicate links, including a move
+  user-installed package without a launch activity. Refresh with Android
+  Settings and preinstalled apps such as Gmail and Chrome, including one
+  updated through Play. Check that each gets one working link and that
+  unclassified preinstalled apps appear in System. Check that the refresh skips
+  system packages without a launcher activity and creates no install notice
+  for preinstalled apps. Rename, move, and duplicate links, including a move
   into a nested custom category. Add ordinary files and directory links.
   Inspect the actual tree after another pass. Verify that removing the last
   installed app link restores it quietly and that uninstalling does not erase
   it.
-- **Background sync:** Install one app, then several in quick succession.
+- **Background sync:** Open a nested folder in Programs and press Android
+  Home. Verify that the viewer returns to Programs and checks for installed
+  apps. Install one app, then several in quick succession.
   Check that Home shows the scan indicator during the pass and that users can
   open existing Programs and dock links while it is active. Check the
   notification names and actual folders. Verify updates do not

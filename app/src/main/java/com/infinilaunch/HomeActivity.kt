@@ -166,6 +166,7 @@ class HomeActivity : Activity() {
     private var loadingDock = false
     private var requestedCategory: String? = null
     private var openFromNotice = false
+    private var resetProgramsOnResume = false
     private var editor: WorkspaceEditor? = null
     private var displayedLayout = WorkspaceLayout()
     private var pendingHostedWidget: HostedWidget? = null
@@ -470,6 +471,10 @@ class HomeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (resetProgramsOnResume) {
+            resetProgramsOnResume = false
+            openPrograms(null, reset = true)
+        }
         loadWorkspace()
     }
 
@@ -531,6 +536,9 @@ class HomeActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            resetProgramsOnResume = true
+            openFromNotice = false
+            requestedCategory = null
             launcher.requestSync()
             desktopLaunchers.invalidateAppearances(searchHigherAuthority = true)
             refreshDesktop()
@@ -544,6 +552,7 @@ class HomeActivity : Activity() {
 
     private fun readDestination(intent: Intent): Boolean {
         if (intent.action != LaunchApplication.OPEN_PROGRAMS) return false
+        resetProgramsOnResume = false
         openFromNotice = true
         requestedCategory = intent.getStringExtra(LaunchApplication.EXTRA_CATEGORY)
         return true
@@ -759,8 +768,10 @@ class HomeActivity : Activity() {
                 result.onSuccess { (uri, label) ->
                     requestedCategory = if (openFromNotice) target else null
                     val old = browser
-                    if (old != null && browserRoot == uri && !reset) old.refresh()
-                    else {
+                    if (old != null && browserRoot == uri) {
+                        if (reset) old.open(uri, label, lockToDirectory = uri != null)
+                        else old.refresh()
+                    } else {
                         val view = createBrowser(
                             programsSlot,
                             uri,

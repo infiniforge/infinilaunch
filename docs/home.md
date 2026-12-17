@@ -222,6 +222,8 @@ experience. Offer the Home role through Android's consent flow and give the
 user a way to return to Android's Home settings. Programs opens the embedded
 InfiniFolder browser at the shared Programs root. The widget lists items
 alphabetically by their visible names, including app shortcut labels.
+Pressing Android Home from InfiniLaunch returns the Programs viewer to its
+configured root and checks for installed apps. The default root is Programs.
 Resource links use Folder's public opening workflow. Android's launcher shortcut
 host API supplies the publisher-provided icon during the pin request; the saved
 link points directly to the app package URI.
